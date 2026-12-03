@@ -245,19 +245,35 @@ hash_table_insert(Hash_Table<K, V> &self, const K &key, const V &value)
 
 	U64 hash_value       = hash(key);
 	U64 slot_index       = hash_value & (self.capacity - 1);
+	U64 deleted_index    = U64_MAX;
 	Hash_Table_Slot slot = self.slots[slot_index];
-	while (slot.flags == HASH_TABLE_SLOT_FLAGS_USED)
+	while (slot.flags != HASH_TABLE_SLOT_FLAGS_EMPTY)
 	{
-		if (auto *entry = (Hash_Table_Entry<const K, V> *)&self.entries[slot.entry_index]; entry->key == key)
+		if (slot.flags == HASH_TABLE_SLOT_FLAGS_USED)
 		{
-			entry->value = value;
-			return entry;
+			if (Hash_Table_Entry<const K, V> *entry = (Hash_Table_Entry<const K, V> *)&self.entries[slot.entry_index]; entry->key == key)
+			{
+				entry->value = value;
+				return entry;
+			}
+		}
+		else if (slot.flags == HASH_TABLE_SLOT_FLAGS_DELETED)
+		{
+			if (deleted_index == U64_MAX)
+				deleted_index = slot_index;
 		}
 
 		++slot_index;
 		slot_index = slot_index & (self.capacity - 1);
+		if (slot_index == (hash_value & (self.capacity - 1)))
+			break;
+
 		slot = self.slots[slot_index];
 	}
+
+	// A deleted slot is reusable only after checking for an existing key.
+	if (deleted_index != U64_MAX)
+		slot_index = deleted_index;
 
 	array_push(self.entries, Hash_Table_Entry<K, V>{key, value});
 

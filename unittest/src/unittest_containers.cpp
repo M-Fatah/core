@@ -914,6 +914,37 @@ destroy(Foo &) {}
 
 TESTER_TEST("[CONTAINERS]: Hash_Table")
 {
+	// Updating a colliding key must probe past an earlier deletion.
+	{
+		constexpr I32 capacity = 8;
+		Hash_Table<I32, I32> table = hash_table_init_with_capacity<I32, I32>(capacity);
+		DEFER(hash_table_deinit(table));
+		hash_table_insert(table, 0, 0);
+		hash_table_insert(table, capacity, capacity);
+		hash_table_insert(table, capacity * 2, capacity * 2);
+		TESTER_CHECK(hash_table_remove(table, 0));
+		hash_table_insert(table, capacity, 99);
+		TESTER_CHECK(table.count == 2);
+		const Hash_Table_Entry<const I32, I32> *entry = hash_table_find(table, capacity);
+		TESTER_CHECK(entry != nullptr && entry->value == 99);
+	}
+
+	// Repeated removals can leave every slot marked deleted.
+	{
+		constexpr I32 capacity = 8;
+		Hash_Table<I32, I32> table = hash_table_init_with_capacity<I32, I32>(capacity);
+		DEFER(hash_table_deinit(table));
+		for (I32 key = 0; key < capacity; ++key)
+		{
+			hash_table_insert(table, key, key);
+			TESTER_CHECK(hash_table_remove(table, key));
+		}
+		hash_table_insert(table, capacity, 99);
+		TESTER_CHECK(table.count == 1);
+		const Hash_Table_Entry<const I32, I32> *entry = hash_table_find(table, capacity);
+		TESTER_CHECK(entry != nullptr && entry->value == 99);
+	}
+
 	// Regularly spaced arena pointers must not form long probe chains.
 	{
 		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();

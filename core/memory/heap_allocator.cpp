@@ -6,11 +6,14 @@
 #include "core/platform/platform.h"
 
 #include <stdlib.h>
+#include <stdio.h>
+
 #if COMPILER_MSVC
-#include <malloc.h>
+	#include <malloc.h>
 #endif
+
 #if DEBUG
-#include <mutex>
+	#include <mutex>
 #endif
 
 namespace memory
@@ -114,12 +117,12 @@ namespace memory
 				Platform_Callstack_Frame frames[CALLSTACK_MAX_FRAME_COUNT] = {};
 				platform_callstack_resolve(callstack, frames, frame_count);
 
-				log_warning("callstack:");
+				::fprintf(stderr, "[WARNING]: callstack:\n");
 				for (U32 i = 0; i < frame_count; ++i)
 				{
 					Platform_Callstack_Frame &frame = frames[i];
-					log_warning(
-						"\t[{:2}]: {}, {}:{}",
+					::fprintf(
+						stderr, "[WARNING]: \t[%2u]: %s, %s:%u\n",
 						frame_count - i - 1,
 						frame.symbol_found ? frame.symbol : "<SYMBOL NOT FOUND>",
 						frame.line_found   ? frame.file   : "<FILE NOT FOUND>",
@@ -138,22 +141,26 @@ namespace memory
 			U64 total_leak_count = 0;
 			U64 total_leak_size  = 0;
 
-			log_warning("Memory leak detected:");
-			log_warning("==================================================================");
+			//
+			// Thread-local allocators may already be destroyed during shutdown.
+			// Write the report directly so it does not depend on temporary storage.
+			//
+			::fprintf(stderr, "[WARNING]: Memory leak detected:\n");
+			::fprintf(stderr, "[WARNING]: ==================================================================\n");
 
 			Heap_Allocator_Node *node = self->ctx->head;
 			while (node)
 			{
-				log_warning("size: {} byte{}", node->size, node->size > 1 ? "s" : "");
+				::fprintf(stderr, "[WARNING]: size: %llu byte%s\n", (unsigned long long)node->size, node->size > 1 ? "s" : "");
 				_heap_allocator_log_callstack(node->callstack, node->callstack_frame_count);
-				log_warning("==================================================================");
+				::fprintf(stderr, "[WARNING]: ==================================================================\n");
 
 				++total_leak_count;
 				total_leak_size += node->size;
 				node = node->prev;
 			}
 
-			log_warning("Total count = {} and size = {} byte{}", total_leak_count, total_leak_size, total_leak_size > 1 ? "s" : "");
+			::fprintf(stderr, "[WARNING]: Total count = %llu and size = %llu byte%s\n", (unsigned long long)total_leak_count, (unsigned long long)total_leak_size, total_leak_size > 1 ? "s" : "");
 
 			::delete self->ctx;
 		#endif
