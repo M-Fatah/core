@@ -155,6 +155,45 @@ TESTER_TEST("[PLATFORM] mutex")
 	platform_mutex_deinit(mutex);
 }
 
+struct Platform_Recursive_Mutex_Test_Context
+{
+	Platform_Recursive_Mutex *mutex;
+	U32 counter;
+};
+
+TESTER_TEST("[PLATFORM] recursive mutex")
+{
+	constexpr U32 THREAD_COUNT = 4;
+	constexpr U32 ITERATION_COUNT = 10000;
+
+	Platform_Recursive_Mutex *mutex = platform_recursive_mutex_init();
+	DEFER(platform_recursive_mutex_deinit(mutex));
+	Platform_Recursive_Mutex_Test_Context context = {.mutex = mutex};
+	Platform_Thread *threads[THREAD_COUNT] = {};
+	for (U32 i = 0; i < THREAD_COUNT; ++i)
+	{
+		threads[i] = platform_thread_init(Platform_Thread_Desc {
+			.function = +[](void *data) {
+				Platform_Recursive_Mutex_Test_Context *context = (Platform_Recursive_Mutex_Test_Context *)data;
+				for (U32 i = 0; i < ITERATION_COUNT; ++i)
+				{
+					platform_recursive_mutex_lock(context->mutex);
+					platform_recursive_mutex_lock(context->mutex);
+					platform_recursive_mutex_unlock(context->mutex);
+					// The outer lock must still protect the counter.
+					++context->counter;
+					platform_recursive_mutex_unlock(context->mutex);
+				}
+			},
+			.data = &context
+		});
+	}
+	for (Platform_Thread *thread : threads)
+		platform_thread_deinit(thread);
+
+	TESTER_CHECK(context.counter == THREAD_COUNT * ITERATION_COUNT);
+}
+
 struct Platform_Condition_Variable_Signal_Test_Context
 {
 	Platform_Mutex *mutex;
