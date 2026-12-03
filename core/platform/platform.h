@@ -1067,6 +1067,27 @@ destroy(Platform_Mutex *self)
 	platform_mutex_deinit(self);
 }
 
+// The owning thread may lock again; every lock needs a matching unlock.
+struct Platform_Recursive_Mutex;
+
+CORE_API Platform_Recursive_Mutex *
+platform_recursive_mutex_init();
+
+CORE_API void
+platform_recursive_mutex_deinit(Platform_Recursive_Mutex *self);
+
+CORE_API void
+platform_recursive_mutex_lock(Platform_Recursive_Mutex *self);
+
+CORE_API void
+platform_recursive_mutex_unlock(Platform_Recursive_Mutex *self);
+
+inline static void
+destroy(Platform_Recursive_Mutex *self)
+{
+	platform_recursive_mutex_deinit(self);
+}
+
 struct Platform_Condition_Variable;
 
 CORE_API Platform_Condition_Variable *

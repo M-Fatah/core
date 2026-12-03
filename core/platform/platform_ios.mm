@@ -4326,6 +4326,43 @@ platform_mutex_unlock(Platform_Mutex *self)
 	validate(::pthread_mutex_unlock(&self->handle) == 0, "[PLATFORM][IOS]: Failed to unlock mutex.");
 }
 
+struct Platform_Recursive_Mutex
+{
+	pthread_mutex_t handle;
+};
+
+Platform_Recursive_Mutex *
+platform_recursive_mutex_init()
+{
+	pthread_mutexattr_t attributes;
+	validate(::pthread_mutexattr_init(&attributes) == 0, "[PLATFORM][IOS]: Failed to initialize mutex attributes.");
+	DEFER(validate(::pthread_mutexattr_destroy(&attributes) == 0, "[PLATFORM][IOS]: Failed to destroy mutex attributes."));
+	validate(::pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE) == 0, "[PLATFORM][IOS]: Failed to set recursive mutex type.");
+
+	Platform_Recursive_Mutex *self = memory::allocate_zeroed<Platform_Recursive_Mutex>();
+	validate(::pthread_mutex_init(&self->handle, &attributes) == 0, "[PLATFORM][IOS]: Failed to initialize recursive mutex.");
+	return self;
+}
+
+void
+platform_recursive_mutex_deinit(Platform_Recursive_Mutex *self)
+{
+	validate(::pthread_mutex_destroy(&self->handle) == 0, "[PLATFORM][IOS]: Failed to destroy recursive mutex.");
+	memory::deallocate(self);
+}
+
+void
+platform_recursive_mutex_lock(Platform_Recursive_Mutex *self)
+{
+	validate(::pthread_mutex_lock(&self->handle) == 0, "[PLATFORM][IOS]: Failed to lock recursive mutex.");
+}
+
+void
+platform_recursive_mutex_unlock(Platform_Recursive_Mutex *self)
+{
+	validate(::pthread_mutex_unlock(&self->handle) == 0, "[PLATFORM][IOS]: Failed to unlock recursive mutex.");
+}
+
 struct Platform_Condition_Variable
 {
 	pthread_cond_t handle;
