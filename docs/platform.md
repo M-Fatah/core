@@ -116,6 +116,8 @@ platform_thread_sleep(16);
 
 Platform thread-name APIs have native length limits, especially on POSIX platforms. Passing a name rejected by the OS fails validation.
 
+`Platform_Recursive_Mutex` serializes threads while allowing its owning thread to acquire it again, including from callbacks. Create it with `platform_recursive_mutex_init`, pair each `platform_recursive_mutex_lock` with `platform_recursive_mutex_unlock`, and release it with `platform_recursive_mutex_deinit` after all users finish. Other threads can acquire it only after the owner has unlocked every acquisition. Condition variables continue to use `Platform_Mutex`.
+
 `platform_condition_variable_wait(condition, mutex, milliseconds)` provides a timed wait alongside the existing indefinite overload. It releases the locked mutex while waiting and reacquires it before returning. `false` means the timeout elapsed; `true` means it woke, possibly spuriously. Always recheck the protected predicate. The timeout uses a monotonic clock or the platform's relative wait API. Timeout accuracy follows the operating system's timer resolution. A zero timeout checks without waiting. Repeated relative waits do not provide a single overall deadline.
 
 ---

@@ -1344,6 +1344,38 @@ platform_mutex_unlock(Platform_Mutex *self)
 	::ReleaseSRWLockExclusive(&self->handle);
 }
 
+struct Platform_Recursive_Mutex
+{
+	CRITICAL_SECTION handle;
+};
+
+Platform_Recursive_Mutex *
+platform_recursive_mutex_init()
+{
+	Platform_Recursive_Mutex *self = memory::allocate_zeroed<Platform_Recursive_Mutex>();
+	::InitializeCriticalSection(&self->handle);
+	return self;
+}
+
+void
+platform_recursive_mutex_deinit(Platform_Recursive_Mutex *self)
+{
+	::DeleteCriticalSection(&self->handle);
+	memory::deallocate(self);
+}
+
+void
+platform_recursive_mutex_lock(Platform_Recursive_Mutex *self)
+{
+	::EnterCriticalSection(&self->handle);
+}
+
+void
+platform_recursive_mutex_unlock(Platform_Recursive_Mutex *self)
+{
+	::LeaveCriticalSection(&self->handle);
+}
+
 struct Platform_Condition_Variable
 {
 	CONDITION_VARIABLE handle;
