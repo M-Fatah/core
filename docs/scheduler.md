@@ -26,6 +26,8 @@ void run_application()
 }
 ```
 
+`Scheduler_Desc::worker_stack_size` sets the stack size in bytes for every worker, including replacement workers. `0` keeps the platform default. It follows the requirements of `Platform_Thread_Desc::stack_size`.
+
 `scheduler_init` starts the requested worker threads and returns only after every worker has entered its wait state. Initialize one long-lived scheduler near application, compiler, tool, or game-engine startup and keep it alive until shutdown.
 
 `scheduler_deinit` requests shutdown, wakes all workers, joins every worker thread, and releases scheduler-owned synchronization objects. Workers drain tasks that were already submitted before shutdown; new submissions are rejected after shutdown starts.

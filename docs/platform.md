@@ -114,6 +114,8 @@ platform_thread_sleep(16);
 
 `Platform_Thread_Desc::name` is optional. Core copies the name during `platform_thread_init`, so the descriptor string does not need to outlive the call. Thread names are for debuggers, profilers, and platform tools; they do not affect scheduling.
 
+`Platform_Thread_Desc::stack_size` reserves a thread stack of that many bytes; `0` keeps the platform default. Use a page-size multiple that satisfies the platform minimum. Set this explicitly for tasks whose stack requirements exceed the OS default.
+
 Platform thread-name APIs have native length limits, especially on POSIX platforms. Passing a name rejected by the OS fails validation.
 
 `Platform_Recursive_Mutex` serializes threads while allowing its owning thread to acquire it again, including from callbacks. Create it with `platform_recursive_mutex_init`, pair each `platform_recursive_mutex_lock` with `platform_recursive_mutex_unlock`, and release it with `platform_recursive_mutex_deinit` after all users finish. Other threads can acquire it only after the owner has unlocked every acquisition. Condition variables continue to use `Platform_Mutex`.

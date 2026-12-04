@@ -78,6 +78,24 @@ TESTER_TEST("[PLATFORM] callstack")
 	#endif
 }
 
+TESTER_TEST("[PLATFORM] thread stack size")
+{
+	U8 result = 0;
+	Platform_Thread *thread = platform_thread_init(Platform_Thread_Desc {
+		.function = [](void *data) {
+			volatile U8 bytes[1024 * 1024];
+			for (U64 i = 0; i < sizeof(bytes); i += 4096)
+				bytes[i] = 42;
+			*(U8 *)data = bytes[sizeof(bytes) - 4096];
+		},
+		.data = &result,
+		.stack_size = 2 * 1024 * 1024
+	});
+	DEFER(platform_thread_deinit(thread));
+	platform_thread_join(thread);
+	TESTER_CHECK(result == 42);
+}
+
 struct Platform_Thread_Test_Context
 {
 	U32 value;

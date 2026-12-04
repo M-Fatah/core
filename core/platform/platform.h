@@ -1015,11 +1015,14 @@ struct Platform_Thread_Desc
 	Platform_Thread_Function function;
 	void *data;
 	const char *name;
+	U64 stack_size;
 };
 
 /**
  * @return an owned thread that must be released with platform_thread_deinit, which joins it if needed.
  * The optional name is copied during initialization; data remains caller-owned.
+ * stack_size is in bytes; zero uses the platform default. A nonzero size must
+ * satisfy the platform minimum and be a multiple of the page size.
  */
 CORE_API Platform_Thread *
 platform_thread_init(Platform_Thread_Desc desc);
