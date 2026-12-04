@@ -180,7 +180,8 @@ scheduler_init(Scheduler_Desc desc)
 		worker->thread = platform_thread_init(Platform_Thread_Desc {
 			.function = worker_function,
 			.data = worker,
-			.name = desc.worker_thread_name != nullptr ? desc.worker_thread_name : "Scheduler"
+			.name = desc.worker_thread_name != nullptr ? desc.worker_thread_name : "Scheduler",
+			.stack_size = desc.worker_stack_size
 		});
 	}
 
