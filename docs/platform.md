@@ -62,6 +62,8 @@ U64 bytes_written = platform_path_write_file("copy.bin", block);
 
 `platform_path_read_file` owns its returned `String` through the requested allocator and preserves binary bytes, including embedded nulls. `platform_path_write_file` creates or truncates its destination and returns the number of bytes written. Handle-based reads and writes operate on caller-owned memory. `platform_file_size(handle)` returns the size of an open regular file in bytes, including zero for an empty file. It returns `U64_MAX` for an invalid handle, a non-regular file, or a failed query.
 
+`platform_path_delete_directory(path, recursive = false)` removes an empty filesystem directory. Pass `true` to remove its contents and then the directory. Recursive deletion removes symbolic links and Windows reparse points without traversing their targets. The caller must own the tree and prevent concurrent changes while it is being removed. The function returns `false` for a missing path or an OS failure; recursive failure may leave a partially removed tree. Paths may be borrowed `String_View` ranges without a terminator. Empty paths and embedded nulls are rejected. This operation accepts native filesystem paths, not iOS document tokens or Android content URIs.
+
 On iOS, normal file I/O is subject to the application sandbox. Use paths under the app-data, cache, or temporary directories for writable files. Bundled resources remain separate and must be read through `platform_resource_read`.
 
 ---

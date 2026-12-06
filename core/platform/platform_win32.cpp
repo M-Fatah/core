@@ -1,6 +1,7 @@
 #include "core/platform/platform.h"
 
 #include "core/defer.h"
+#include "core/formatter.h"
 #include "core/validate.h"
 #include "core/math/u64.h"
 #include "core/memory/allocator.h"
@@ -968,6 +969,76 @@ platform_path_create_directory(const String &directory, const String &name, memo
 		return string_init(allocator);
 	}
 	return result;
+}
+
+bool
+platform_path_delete_directory(String_View path, bool recursive)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (path.count == 0)
+		return false;
+	for (char c : path)
+		if (c == '\0')
+			return false;
+
+	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
+	while (directory.count > 1 && (directory[directory.count - 1] == '/' || directory[directory.count - 1] == '\\'))
+	{
+		if (directory.count == 3 && directory[1] == ':')
+			break;
+		string_resize(directory, directory.count - 1);
+	}
+
+	if (!recursive)
+		return ::RemoveDirectoryA(directory.data);
+
+	DWORD attributes = ::GetFileAttributesA(directory.data);
+	if (attributes == INVALID_FILE_ATTRIBUTES)
+		return false;
+	if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+	{
+		if (attributes & FILE_ATTRIBUTE_DIRECTORY)
+			return ::RemoveDirectoryA(directory.data);
+		return ::DeleteFileA(directory.data);
+	}
+	if (!(attributes & FILE_ATTRIBUTE_DIRECTORY))
+		return false;
+
+	{
+		String search_path = format("{}/*", directory, memory::temp_allocator());
+		WIN32_FIND_DATAA entry = {};
+		HANDLE handle = ::FindFirstFileA(search_path.data, &entry);
+		if (handle == INVALID_HANDLE_VALUE)
+			return ::GetLastError() == ERROR_FILE_NOT_FOUND && ::RemoveDirectoryA(directory.data);
+		DEFER(validate(::FindClose(handle), "[PLATFORM][WIN32]: Failed to close directory search."));
+
+		do
+		{
+			memory::Arena_Allocator_Mark entry_mark = memory::temp_allocator_mark();
+			DEFER(memory::temp_allocator_reset_to_mark(entry_mark));
+
+			String name = string_literal(entry.cFileName);
+			if (name == "." || name == "..")
+				continue;
+
+			String child = format("{}/{}", directory, name, memory::temp_allocator());
+			if (entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			{
+				if (!platform_path_delete_directory(child, true))
+					return false;
+			}
+			else if (!::DeleteFileA(child.data))
+			{
+				return false;
+			}
+		} while (::FindNextFileA(handle, &entry));
+
+		if (::GetLastError() != ERROR_NO_MORE_FILES)
+			return false;
+	}
+	return ::RemoveDirectoryA(directory.data);
 }
 
 String

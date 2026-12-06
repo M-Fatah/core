@@ -3,6 +3,7 @@
 #include "core/validate.h"
 #include "core/atomic.h"
 #include "core/defer.h"
+#include "core/formatter.h"
 #include "core/math/u64.h"
 #include "core/memory/allocator.h"
 
@@ -1023,6 +1024,75 @@ platform_path_create_directory(const String &directory, const String &name, memo
 		return string_init(allocator);
 	}
 	return result;
+}
+
+bool
+platform_path_delete_directory(String_View path, bool recursive)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (path.count == 0)
+		return false;
+	for (char c : path)
+		if (c == '\0')
+			return false;
+
+	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
+	while (directory.count > 1 && directory[directory.count - 1] == '/')
+		string_resize(directory, directory.count - 1);
+
+	if (!recursive)
+		return ::rmdir(directory.data) == 0;
+
+	struct stat info = {};
+	if (::lstat(directory.data, &info) != 0)
+		return false;
+	if (S_ISLNK(info.st_mode))
+		return ::unlink(directory.data) == 0;
+	if (!S_ISDIR(info.st_mode))
+		return false;
+
+	{
+		DIR *handle = ::opendir(directory.data);
+		if (handle == nullptr)
+			return false;
+		DEFER(validate(::closedir(handle) == 0, "[PLATFORM][MACOS]: Failed to close directory."));
+
+		while (true)
+		{
+			memory::Arena_Allocator_Mark entry_mark = memory::temp_allocator_mark();
+			DEFER(memory::temp_allocator_reset_to_mark(entry_mark));
+
+			errno = 0;
+			struct dirent *entry = ::readdir(handle);
+			if (entry == nullptr)
+			{
+				if (errno != 0)
+					return false;
+				break;
+			}
+
+			String name = string_literal(entry->d_name);
+			if (name == "." || name == "..")
+				continue;
+
+			String child = format("{}/{}", directory, name, memory::temp_allocator());
+			struct stat child_info = {};
+			if (::lstat(child.data, &child_info) != 0)
+				return false;
+			if (S_ISDIR(child_info.st_mode))
+			{
+				if (!platform_path_delete_directory(child, true))
+					return false;
+			}
+			else if (::unlink(child.data) != 0)
+			{
+				return false;
+			}
+		}
+	}
+	return ::rmdir(directory.data) == 0;
 }
 
 String

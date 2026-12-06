@@ -4,6 +4,7 @@
 #include "core/defines.h"
 #include "core/print.h"
 #include "core/containers/array.h"
+#include "core/platform/platform.h"
 
 #define TESTER_TEST(name) _TESTER_TEST_IMPL(name, __COUNTER__)
 #define _TESTER_TEST_IMPL(name, id)                                                                                                 \
@@ -44,4 +45,4 @@ CORE_API U64
 tester_add_test(Tester *self, Tester_Test test);
 
 CORE_API bool
-tester_run(Tester *self, U32 worker_count = 1);
+tester_run(Tester *self, U32 worker_count = platform_get_logical_processor_count());
