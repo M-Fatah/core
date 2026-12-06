@@ -319,6 +319,22 @@ platform_path_delete_file(const char *path)
 	return platform_path_delete_file(string_literal(path));
 }
 
+// Deletes an empty directory by default; recursive deletion does not follow links.
+CORE_API bool
+platform_path_delete_directory(String_View path, bool recursive = false);
+
+inline static bool
+platform_path_delete_directory(const String &path, bool recursive = false)
+{
+	return platform_path_delete_directory(view_from(path), recursive);
+}
+
+inline static bool
+platform_path_delete_directory(const char *path, bool recursive = false)
+{
+	return platform_path_delete_directory(view_from(path), recursive);
+}
+
 CORE_API Array<String>
 platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator = memory::heap_allocator());
 

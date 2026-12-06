@@ -2,6 +2,10 @@
 #include <core/defer.h>
 #include <core/platform/platform.h>
 
+#if !PLATFORM_WINDOWS
+	#include <unistd.h>
+#endif
+
 inline static bool
 _platform_test_bytes_equal(const char *lhs, const char *rhs, U64 size)
 {
@@ -505,6 +509,65 @@ TESTER_TEST("[PLATFORM] path utilities")
 
 	String missing_env = platform_environment_variable_get("__CORE_UNITTEST_MISSING_ENVIRONMENT_VARIABLE__", memory::temp_allocator());
 	TESTER_CHECK(missing_env.count == 0);
+}
+
+TESTER_TEST("[PLATFORM] directory deletion")
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String directory = platform_path_create_directory(platform_path_get_temp_directory(memory::temp_allocator()), format("core-directory-{}", platform_query_microseconds(), memory::temp_allocator()), memory::temp_allocator());
+	TESTER_CHECK(directory.count != 0);
+	if (directory.count == 0)
+		return;
+	DEFER(platform_path_delete_directory(directory, true));
+
+	String empty = platform_path_create_directory(directory, "empty", memory::temp_allocator());
+	TESTER_CHECK(empty.count != 0);
+	TESTER_CHECK(platform_path_delete_directory(empty.data));
+	TESTER_CHECK(!platform_path_is_valid(empty));
+	TESTER_CHECK(!platform_path_delete_directory(empty));
+	TESTER_CHECK(!platform_path_delete_directory(empty, true));
+	TESTER_CHECK(!platform_path_delete_directory(String_View{}));
+
+	String nested = platform_path_create_directory(directory, "nested", memory::temp_allocator());
+	TESTER_CHECK(nested.count != 0);
+	String child = platform_path_create_directory(nested, "child", memory::temp_allocator());
+	TESTER_CHECK(child.count != 0);
+	String file = platform_path_create_file(child, "data.bin", memory::temp_allocator());
+	TESTER_CHECK(file.count != 0);
+	TESTER_CHECK(!platform_path_delete_directory(file, true));
+	TESTER_CHECK(!platform_path_delete_directory(nested));
+	TESTER_CHECK(platform_path_is_file(file));
+
+	// A path view need not include the string's terminator.
+	String suffix = format("{}ignored", nested, memory::temp_allocator());
+	TESTER_CHECK(platform_path_delete_directory(String_View{suffix.data, nested.count}, true));
+	TESTER_CHECK(!platform_path_is_valid(nested));
+	TESTER_CHECK(!platform_path_is_valid(file));
+
+	#if !PLATFORM_WINDOWS
+		String target = platform_path_create_directory(directory, "target", memory::temp_allocator());
+		TESTER_CHECK(target.count != 0);
+		String kept = platform_path_create_file(target, "kept.bin", memory::temp_allocator());
+		TESTER_CHECK(kept.count != 0);
+		String tree = platform_path_create_directory(directory, "tree", memory::temp_allocator());
+		TESTER_CHECK(tree.count != 0);
+		String link = format("{}/link", tree, memory::temp_allocator());
+		TESTER_CHECK(::symlink(target.data, link.data) == 0);
+		TESTER_CHECK(platform_path_delete_directory(tree, true));
+		TESTER_CHECK(platform_path_is_file(kept));
+
+		// A trailing slash must not make deletion traverse the link's target.
+		String root_link = format("{}/link", directory, memory::temp_allocator());
+		TESTER_CHECK(::symlink(target.data, root_link.data) == 0);
+		TESTER_CHECK(platform_path_delete_directory(format("{}/", root_link, memory::temp_allocator()), true));
+		TESTER_CHECK(platform_path_is_file(kept));
+		TESTER_CHECK(platform_path_delete_directory(target, true));
+	#endif
+
+	TESTER_CHECK(platform_path_delete_directory(directory));
+	TESTER_CHECK(!platform_path_is_valid(directory));
 }
 
 TESTER_TEST("[PLATFORM] file")
