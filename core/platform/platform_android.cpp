@@ -3117,7 +3117,12 @@ platform_thread_init(Platform_Thread_Desc desc)
 	self->data = desc.data;
 	if (desc.name != nullptr)
 		self->name = string_from(desc.name);
-	validate(::pthread_create(&self->handle, nullptr, _platform_thread_main_routine, self) == 0, "[PLATFORM][ANDROID]: Failed to create thread.");
+	pthread_attr_t attributes;
+	validate(::pthread_attr_init(&attributes) == 0, "[PLATFORM][ANDROID]: Failed to initialize thread attributes.");
+	DEFER(::pthread_attr_destroy(&attributes));
+	if (desc.stack_size != 0)
+		validate(::pthread_attr_setstacksize(&attributes, desc.stack_size) == 0, "[PLATFORM][ANDROID]: Invalid thread stack size.");
+	validate(::pthread_create(&self->handle, &attributes, _platform_thread_main_routine, self) == 0, "[PLATFORM][ANDROID]: Failed to create thread.");
 	return self;
 }
 

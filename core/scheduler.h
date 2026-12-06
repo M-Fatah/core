@@ -15,6 +15,7 @@ struct Scheduler_Desc
 	U32 replacement_worker_count;
 	U32 initial_task_queue_capacity;
 	const char *worker_thread_name;
+	U64 worker_stack_size; // Bytes; zero uses the platform default.
 };
 
 struct Scheduler;

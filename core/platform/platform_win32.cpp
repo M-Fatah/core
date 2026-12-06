@@ -1262,7 +1262,7 @@ platform_thread_init(Platform_Thread_Desc desc)
 	self->data = desc.data;
 	if (desc.name != nullptr)
 		self->name = string_from(desc.name);
-	self->handle = ::CreateThread(nullptr, 0, _platform_thread_main_routine, self, 0, nullptr);
+	self->handle = ::CreateThread(nullptr, desc.stack_size, _platform_thread_main_routine, self, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
 	validate(self->handle != nullptr, "[PLATFORM][WINDOWS]: Failed to create thread.");
 	return self;
 }
