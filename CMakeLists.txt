@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.29)
 
-project(core VERSION 0.0.1)
+project(core VERSION 0.0.1 LANGUAGES CXX)
 
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
