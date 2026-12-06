@@ -10,11 +10,80 @@
 #include <core/scheduler.h>
 #include <core/validate.h>
 #include <core/memory/allocator.h>
+#include <core/memory/heap_allocator.h>
 #include <core/memory/pool_allocator.h>
 #include <core/memory/arena_allocator.h>
 #include <core/platform/platform.h>
 
 #include <errno.h>
+
+TESTER_TEST("[CORE]: Tester Checks")
+{
+	constexpr auto check = [](Tester_Test *self) {
+		U32 evaluations = 0;
+		TESTER_CHECK(++evaluations == 1);
+		TESTER_CHECK((++evaluations, false));
+		TESTER_CHECK(evaluations == 2);
+		TESTER_CHECK(String{.count = 1, .capacity = 2}.count == 1);
+
+		Error error("Expected error");
+		TESTER_CHECK(error);
+	};
+
+	Tester_Test test{};
+	DEFER(array_deinit(test.failed_checks));
+
+	U64 passed_checks = self->passed_checks;
+	U64 failed_checks = self->failed_checks.count;
+	check(&test);
+
+	TESTER_CHECK(self->passed_checks == passed_checks);
+	TESTER_CHECK(self->failed_checks.count == failed_checks);
+	TESTER_CHECK(test.passed_checks == 4);
+	TESTER_CHECK(test.failed_checks.count == 1);
+	TESTER_CHECK(view_from(test.failed_checks[0].expression) == "(++evaluations, false)");
+	TESTER_CHECK(view_from(test.failed_checks[0].file) == __FILE__);
+	TESTER_CHECK(test.failed_checks[0].line != 0);
+}
+
+TESTER_TEST("[CORE]: Tester Parallel Run")
+{
+	Tester_Test tests[2] = {};
+	DEFER({
+		for (Tester_Test &test : tests)
+			array_deinit(test.failed_checks);
+	});
+
+	Scheduler *scheduler = scheduler_init(Scheduler_Desc {
+		.worker_count = (U32)count_of(tests),
+		.worker_thread_name = "tester"
+	});
+	DEFER(scheduler_deinit(scheduler));
+
+	scheduler_parallel_for(scheduler, Scheduler_Parallel_For_Desc {
+		.count = (U32)count_of(tests),
+		.chunk_size = 1,
+		.function = +[](U32 begin, U32 end, void *data) {
+			Tester_Test *tests = (Tester_Test *)data;
+			for (U32 i = begin; i < end; i++)
+			{
+				Tester_Test *self = &tests[i];
+				for (U64 j = 0; j < 1024; j++)
+					TESTER_CHECK(self->passed_checks == j);
+				TESTER_CHECK(false);
+			}
+		},
+		.data = tests
+	});
+
+	for (const Tester_Test &test : tests)
+	{
+		TESTER_CHECK(test.passed_checks == 1024);
+		TESTER_CHECK(test.failed_checks.count == 1);
+		TESTER_CHECK(view_from(test.failed_checks[0].expression) == "false");
+	}
+	TESTER_CHECK(tests[0].failed_checks.data != tests[1].failed_checks.data);
+}
 
 TESTER_TEST("[CORE]: Pointer Hash")
 {
@@ -1696,6 +1765,51 @@ TESTER_TEST("[CORE]: Pool_Allocator")
 
 	Entity *p5 = (Entity *)memory::pool_allocator_allocate(pool).data;
 	TESTER_CHECK(p5 == e3);
+}
+
+TESTER_TEST("[CORE]: Heap_Allocator")
+{
+	constexpr U32 BLOCK_COUNT = 64;
+	struct Context
+	{
+		memory::Heap_Allocator *allocator;
+		Memory_Block blocks[BLOCK_COUNT];
+	};
+
+	Context context = {
+		.allocator = memory::heap_allocator_init()
+	};
+	DEFER(memory::heap_allocator_deinit(context.allocator));
+
+	const U64 alignments[] = {1, alignof(U64), 64, 256};
+	for (U32 i = 0; i < BLOCK_COUNT; i++)
+	{
+		U64 alignment = alignments[i % count_of(alignments)];
+		context.blocks[i] = memory::heap_allocator_allocate(context.allocator, i + 1, alignment);
+		TESTER_CHECK(context.blocks[i].size == i + 1);
+		TESTER_CHECK(((U64)context.blocks[i].data & (alignment - 1)) == 0);
+		((U8 *)context.blocks[i].data)[i] = (U8)i;
+	}
+
+	Scheduler *scheduler = scheduler_init(Scheduler_Desc {
+		.worker_count = 4,
+		.worker_thread_name = "heap test"
+	});
+	DEFER(scheduler_deinit(scheduler));
+
+	scheduler_parallel_for(scheduler, Scheduler_Parallel_For_Desc {
+		.count = BLOCK_COUNT,
+		.chunk_size = 1,
+		.function = +[](U32 begin, U32 end, void *data) {
+			Context *context = (Context *)data;
+			for (U32 i = begin; i < end; i++)
+			{
+				validate(((U8 *)context->blocks[i].data)[i] == (U8)i);
+				memory::heap_allocator_deallocate(context->allocator, context->blocks[i]);
+			}
+		},
+		.data = &context
+	});
 }
 
 TESTER_TEST("[CORE]: Memory_Block allocation")

@@ -102,7 +102,7 @@ memory::deallocate(heap, block);
 
 ### Temp Allocator
 
-A thread-local arena intended to be cleared every frame or tick on the calling thread. Use it for short-lived strings and intermediate buffers. Do not store pointers from it across frames or pass temp marks across threads. `memory::temp_allocator()` returns `memory::Allocator *`. The temp arena does not depend on the heap allocator, so it remains available during heap leak reporting.
+A thread-local arena intended to be cleared every frame or tick on the calling thread. Use it for short-lived strings and intermediate buffers. Do not store pointers from it across frames or pass temp marks across threads. `memory::temp_allocator()` returns `memory::Allocator *`. The temp arena does not depend on the heap allocator, but its thread-local lifetime can end before heap leak reporting. Heap leak reports write directly to stderr.
 
 ```cpp
 String msg = format("Hello {}!", name, memory::temp_allocator());

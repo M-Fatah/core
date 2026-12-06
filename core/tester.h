@@ -6,18 +6,18 @@
 #include "core/containers/array.h"
 
 #define TESTER_TEST(name) _TESTER_TEST_IMPL(name, __COUNTER__)
-#define _TESTER_TEST_IMPL(name, id)                                                                                                    \
-	static void CONCATENATE(tester_test_function_, id)();                                                                              \
-	static U64 CONCATENATE(registrar_, id) = tester_add_test(tester(), Tester_Test{name, CONCATENATE(tester_test_function_, id)});     \
-	static void CONCATENATE(tester_test_function_, id)()
+#define _TESTER_TEST_IMPL(name, id)                                                                                                 \
+	static void CONCATENATE(tester_test_function_, id)(Tester_Test *self);                                                          \
+	static U64 CONCATENATE(registrar_, id) = tester_add_test(tester(), Tester_Test{name, CONCATENATE(tester_test_function_, id)});  \
+	static void CONCATENATE(tester_test_function_, id)(Tester_Test *self)
 
-// Variadic so callers can pass expressions containing braced initializers (whose
-// top-level commas would otherwise be consumed by the preprocessor as argument
-// separators).
-#define TESTER_CHECK(...)                                                                                                              \
-	do                                                                                                                                 \
-	{                                                                                                                                  \
-		array_push((__VA_ARGS__) ? tester()->passed_checks : tester()->failed_checks, Tester_Check{#__VA_ARGS__, __FILE__, __LINE__}); \
+#define TESTER_CHECK(...)                                                                                                           \
+	do                                                                                                                              \
+	{                                                                                                                               \
+		if ((__VA_ARGS__))                                                                                                          \
+			++self->passed_checks;                                                                                                  \
+		else                                                                                                                        \
+			array_push(self->failed_checks, Tester_Check{#__VA_ARGS__, __FILE__, __LINE__});                                        \
 	} while (false)
 
 struct Tester_Check
@@ -29,25 +29,13 @@ struct Tester_Check
 
 struct Tester_Test
 {
-	using Tester_Test_Function = void (*)();
-
 	const char *name;
-	Tester_Test_Function function;
+	void (*function)(Tester_Test *self);
+	U64 passed_checks = 0;
+	Array<Tester_Check> failed_checks = array_init<Tester_Check>();
 };
 
-struct Tester
-{
-	Array<Tester_Test> tests;
-	Array<Tester_Check> passed_checks;
-	Array<Tester_Check> failed_checks;
-
-	~Tester()
-	{
-		array_deinit(tests);
-		array_deinit(passed_checks);
-		array_deinit(failed_checks);
-	}
-};
+struct Tester;
 
 CORE_API Tester *
 tester();
@@ -56,4 +44,4 @@ CORE_API U64
 tester_add_test(Tester *self, Tester_Test test);
 
 CORE_API bool
-tester_run(Tester *self);
+tester_run(Tester *self, U32 worker_count = 1);
