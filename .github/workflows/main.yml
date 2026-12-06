@@ -78,6 +78,8 @@ jobs:
 
       - if: matrix.platform.kind == 'ios'
         name: Configuring iOS tests
+        env:
+          XCODE_XCCONFIG_FILE: ${{github.workspace}}/.github/ios.xcconfig
         run: >-
             cmake -S . -B build-ios -G Xcode
             -DCMAKE_SYSTEM_NAME=iOS
