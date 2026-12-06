@@ -945,6 +945,34 @@ TESTER_TEST("[CONTAINERS]: Hash_Table")
 		TESTER_CHECK(entry != nullptr && entry->value == 99);
 	}
 
+	// Repeated insertions and removals must leave room for short probes.
+	{
+		constexpr I32 capacity = 64;
+		constexpr I32 count = capacity / 2;
+		Hash_Table<I32, I32> table = hash_table_init_with_capacity<I32, I32>(capacity);
+		DEFER(hash_table_deinit(table));
+		for (I32 key = 0; key < count; key++)
+			hash_table_insert(table, key, key);
+
+		for (I32 key = count; key < capacity * 4; key++)
+		{
+			TESTER_CHECK(hash_table_remove(table, key - count));
+			hash_table_insert(table, key, key);
+		}
+		TESTER_CHECK(table.count == count);
+		for (I32 key = capacity * 4 - count; key < capacity * 4; key++)
+		{
+			const Hash_Table_Entry<const I32, I32> *entry = hash_table_find(table, key);
+			TESTER_CHECK(entry != nullptr && entry->value == key);
+		}
+
+		U64 empty_count = 0;
+		for (const Hash_Table_Slot &slot : table.slots)
+			if (slot.flags == HASH_TABLE_SLOT_FLAGS_EMPTY)
+				++empty_count;
+		TESTER_CHECK(empty_count >= table.capacity / 4);
+	}
+
 	// Regularly spaced arena pointers must not form long probe chains.
 	{
 		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
@@ -1890,6 +1918,11 @@ TESTER_TEST("[CONTAINERS]: View")
 
 	// ("single value")
 	{
+		constexpr auto check = [](Tester_Test *self, View<const I32> view) {
+			TESTER_CHECK(view.count == 1);
+			TESTER_CHECK(view[0] == 9);
+		};
+
 		I32 value = 42;
 		auto view = view_from(value);
 		TESTER_CHECK(view.data == &value);
@@ -1897,11 +1930,7 @@ TESTER_TEST("[CONTAINERS]: View")
 		view[0] = 7;
 		TESTER_CHECK(value == 7);
 
-		constexpr auto check = [](View<const I32> view) {
-			TESTER_CHECK(view.count == 1);
-			TESTER_CHECK(view[0] == 9);
-		};
-		check((I32)9);
+		check(self, (I32)9);
 	}
 
 	// ("view_from Array")
@@ -1963,14 +1992,14 @@ TESTER_TEST("[CONTAINERS]: View")
 
 	// ("initializer list")
 	{
-		constexpr auto check = [](View<const I32> view) {
+		constexpr auto check = [](Tester_Test *self, View<const I32> view) {
 			TESTER_CHECK(view.count == 4);
 			TESTER_CHECK(view[0] == 1);
 			TESTER_CHECK(view[3] == 4);
 		};
 
-		check({1, 2, 3, 4});
-		check(view_from({1, 2, 3, 4}));
+		check(self, {1, 2, 3, 4});
+		check(self, view_from({1, 2, 3, 4}));
 	}
 
 	// ("operator[]")

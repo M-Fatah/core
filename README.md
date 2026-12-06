@@ -41,6 +41,8 @@ The library favors explicit ownership, visible allocations, plain structs, free 
 
 Full documentation lives in [`docs/`](docs/home.md).
 
+Debug heap allocations retain their sizes and allocation callstacks in a pointer-keyed table. Deallocation validates the owning allocator and exact block size, and allocator destruction reports any remaining allocations and their total size. Tracking storage uses the raw heap so it does not track itself. Release allocations do not use this metadata.
+
 ## Quick Example
 
 ```cpp
@@ -127,6 +129,10 @@ Run unit tests:
 ```powershell
 build\bin\Debug\unittest.exe
 ```
+
+Use `TESTER_TEST` to register tests and `TESTER_CHECK` for assertions. `tester_run` owns a Core Scheduler, runs tests with the requested worker count, joins them, then prints failed checks and the combined totals. The default is one worker, which runs tests sequentially on that worker thread. Each `Tester_Test` stores its passed count and failed checks, and callbacks receive `Tester_Test *self`. The runner resets each test before executing it. `Tester` releases each test's failed-check array when destroyed. Additional diagnostics use ordinary logging or printing. The public functions remain `tester`, `tester_add_test`, and `tester_run`.
+
+Complete registration before running the suite, and run only one invocation at a time on the same `Tester`.
 
 ### iOS
 

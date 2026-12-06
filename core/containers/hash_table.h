@@ -9,11 +9,6 @@
 
 #include <initializer_list>
 
-/*
-	TODO:
-	- [ ] Do rehash on too many deleted entries.
-*/
-
 template <typename K, typename V>
 struct Hash_Table;
 
@@ -74,6 +69,7 @@ struct Hash_Table
 	Array<Hash_Table_Slot> slots;
 	Array<Hash_Table_Entry<K, V>> entries;
 	U64 count;
+	U64 deleted_count;
 	U64 capacity;
 
 	inline Hash_Table_Entry_Proxy<K, V>
@@ -93,10 +89,11 @@ inline static Hash_Table<K, V>
 hash_table_init(memory::Allocator *allocator = memory::heap_allocator())
 {
 	return Hash_Table<K, V> {
-		.slots    = array_init<Hash_Table_Slot>(allocator),
-		.entries  = array_init<Hash_Table_Entry<K, V>>(allocator),
-		.count    = 0,
-		.capacity = 0
+		.slots         = array_init<Hash_Table_Slot>(allocator),
+		.entries       = array_init<Hash_Table_Entry<K, V>>(allocator),
+		.count         = 0,
+		.deleted_count = 0,
+		.capacity      = 0
 	};
 }
 
@@ -105,10 +102,11 @@ inline static Hash_Table<K, V>
 hash_table_init_with_capacity(U64 capacity, memory::Allocator *allocator = memory::heap_allocator())
 {
 	Hash_Table<K, V> self = {
-		.slots    = array_init_with_count<Hash_Table_Slot>(capacity > 8 ? u64_next_power_of_two(capacity) : 8, allocator),
-		.entries  = array_init<Hash_Table_Entry<K, V>>(allocator),
-		.count    = 0,
-		.capacity = self.slots.count
+		.slots         = array_init_with_count<Hash_Table_Slot>(capacity > 8 ? u64_next_power_of_two(capacity) : 8, allocator),
+		.entries       = array_init<Hash_Table_Entry<K, V>>(allocator),
+		.count         = 0,
+		.deleted_count = 0,
+		.capacity      = self.slots.count
 	};
 	array_fill(self.slots, Hash_Table_Slot{});
 	return self;
@@ -129,10 +127,11 @@ inline static Hash_Table<K, V>
 hash_table_copy(const Hash_Table<K, V> &self, memory::Allocator *allocator = memory::heap_allocator())
 {
 	return Hash_Table<K, V> {
-		.slots    = array_copy(self.slots, allocator),
-		.entries  = array_copy(self.entries, allocator),
-		.count    = self.count,
-		.capacity = self.capacity
+		.slots         = array_copy(self.slots, allocator),
+		.entries       = array_copy(self.entries, allocator),
+		.count         = self.count,
+		.deleted_count = self.deleted_count,
+		.capacity      = self.capacity
 	};
 }
 
@@ -178,6 +177,7 @@ hash_table_reserve(Hash_Table<K, V> &self, U64 added_capacity)
 		};
 	}
 
+	self.deleted_count = 0;
 	self.capacity = self.slots.count;
 }
 
@@ -242,6 +242,8 @@ hash_table_insert(Hash_Table<K, V> &self, const K &key, const V &value)
 		hash_table_reserve(self, 8);
 	else if (self.count + 1 > self.capacity - (self.capacity >> 2))
 		hash_table_reserve(self, self.capacity);
+	else if (self.count + self.deleted_count + 1 > self.capacity - (self.capacity >> 2))
+		hash_table_reserve(self, self.capacity - self.count);
 
 	U64 hash_value       = hash(key);
 	U64 slot_index       = hash_value & (self.capacity - 1);
@@ -273,7 +275,10 @@ hash_table_insert(Hash_Table<K, V> &self, const K &key, const V &value)
 
 	// A deleted slot is reusable only after checking for an existing key.
 	if (deleted_index != U64_MAX)
+	{
 		slot_index = deleted_index;
+		--self.deleted_count;
+	}
 
 	array_push(self.entries, Hash_Table_Entry<K, V>{key, value});
 
@@ -346,6 +351,7 @@ hash_table_remove(Hash_Table<K, V> &self, const K &key)
 		array_remove(self.entries, slot.entry_index);
 		slot.flags = HASH_TABLE_SLOT_FLAGS_DELETED;
 		--self.count;
+		++self.deleted_count;
 
 		// IMPORTANT: Can be optimized by re-hashing the slots and then copying the entire entries array separately afterward (better cache locality)?
 		if ((self.count < (self.capacity >> 2)) && self.capacity > 8)
@@ -416,6 +422,7 @@ hash_table_remove_ordered(Hash_Table<K, V> &self, const K &key)
 		array_remove_ordered(self.entries, slot.entry_index);
 		slot.flags = HASH_TABLE_SLOT_FLAGS_DELETED;
 		--self.count;
+		++self.deleted_count;
 
 		// IMPORTANT: Can be optimized by re-hashing the slots and then copying the entire entries array separately afterward (better cache locality).
 		if ((self.count < (self.capacity >> 2)) && self.capacity > 8)
@@ -441,6 +448,7 @@ hash_table_clear(Hash_Table<K, V> &self)
 	array_fill(self.slots, Hash_Table_Slot{});
 	array_clear(self.entries);
 	self.count = 0;
+	self.deleted_count = 0;
 }
 
 template <typename K, typename V>

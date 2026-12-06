@@ -1,13 +1,22 @@
 #include "core/tester.h"
+#include "core/scheduler.h"
+
+struct Tester
+{
+	Array<Tester_Test> tests = array_init<Tester_Test>();
+
+	~Tester()
+	{
+		for (Tester_Test &test : tests)
+			array_deinit(test.failed_checks);
+		array_deinit(tests);
+	}
+};
 
 Tester *
 tester()
 {
-	static Tester instance = {
-		.tests = Array<Tester_Test>{memory::heap_allocator()},
-		.passed_checks = Array<Tester_Check>{memory::heap_allocator()},
-		.failed_checks = Array<Tester_Check>{memory::heap_allocator()}
-	};
+	static Tester instance = Tester{};
 	return &instance;
 }
 
@@ -19,21 +28,56 @@ tester_add_test(Tester *self, Tester_Test test)
 }
 
 bool
-tester_run(Tester *self)
+tester_run(Tester *self, U32 worker_count)
 {
+	Scheduler *scheduler = scheduler_init(Scheduler_Desc {
+		.worker_count = worker_count,
+		.worker_thread_name = "tester"
+	});
+	DEFER(scheduler_deinit(scheduler));
+
 	print_to_stdout("===============================================================================\n");
 	print_to_stdout(PRINT_COLOR_FG_BLUE, "[TESTER]");
 	print_to_stdout(" Running tests...\n");
 
-	if (self->failed_checks.count > 0)
-	{
-		print_to_stdout("\n");
-		print_to_stdout(PRINT_COLOR_BG_RED, " GLOBAL CHECK FAILED ");
-		print_to_stdout("\n\n");
+	scheduler_parallel_for(scheduler, Scheduler_Parallel_For_Desc {
+		.count = (U32)self->tests.count,
+		.chunk_size = 1,
+		.function = +[](U32 begin, U32 end, void *data) {
+			Tester_Test *tests = (Tester_Test *)data;
+			for (U32 i = begin; i < end; i++)
+			{
+				tests[i].passed_checks = 0;
+				array_clear(tests[i].failed_checks);
+				tests[i].function(&tests[i]);
+			}
+		},
+		.data = self->tests.data
+	});
 
-		for (U64 i = 0; i < self->failed_checks.count; i++)
+	U64 tests_passed = 0;
+	U64 tests_failed = 0;
+	U64 checks_passed = 0;
+	U64 checks_failed = 0;
+	for (const Tester_Test &test : self->tests)
+	{
+		checks_passed += test.passed_checks;
+		checks_failed += test.failed_checks.count;
+
+		if (test.failed_checks.count == 0)
 		{
-			const Tester_Check &check = self->failed_checks[i];
+			++tests_passed;
+			continue;
+		}
+
+		++tests_failed;
+		print_to_stdout("\n");
+		print_to_stdout(PRINT_COLOR_BG_RED, " TEST FAILED ");
+		print_to_stdout(" {}\n\n", test.name);
+
+		for (U64 j = 0; j < test.failed_checks.count; j++)
+		{
+			const Tester_Check &check = test.failed_checks[j];
 			print_to_stdout("  ");
 			print_to_stdout(PRINT_COLOR_BG_RED, " CHECK FAILED ");
 			print_to_stdout(" ");
@@ -41,46 +85,10 @@ tester_run(Tester *self)
 			print_to_stdout("\n    ");
 			print_to_stdout(PRINT_COLOR_FG_RED, "{}", check.expression);
 			print_to_stdout("\n");
-			if (i != self->failed_checks.count - 1)
+			if (j != test.failed_checks.count - 1)
 				print_to_stdout("\n");
 		}
-	}
-
-	U32 tests_passed = 0;
-	U32 tests_failed = 0;
-	for (U64 i = 0; i < self->tests.count; i++)
-	{
-		U64 failed_checks_before = self->failed_checks.count;
-		self->tests[i].function();
-		U64 failed_checks_after = self->failed_checks.count;
-
-		if (failed_checks_after > failed_checks_before)
-		{
-			print_to_stdout("\n");
-			print_to_stdout(PRINT_COLOR_BG_RED, " TEST FAILED ");
-			print_to_stdout(" {}\n\n", self->tests[i].name);
-
-			for (U64 j = failed_checks_before; j < failed_checks_after; j++)
-			{
-				const Tester_Check &check = self->failed_checks[j];
-				print_to_stdout("  ");
-				print_to_stdout(PRINT_COLOR_BG_RED, " CHECK FAILED ");
-				print_to_stdout(" ");
-				print_to_stdout(PRINT_COLOR_FG_WHITE_DIMMED, "{}:{}", check.file, check.line);
-				print_to_stdout("\n    ");
-				print_to_stdout(PRINT_COLOR_FG_RED, "{}", check.expression);
-				print_to_stdout("\n");
-				if (j != failed_checks_after - 1)
-					print_to_stdout("\n");
-			}
-			print_to_stdout("\n");
-
-			++tests_failed;
-		}
-		else
-		{
-			++tests_passed;
-		}
+		print_to_stdout("\n");
 	}
 
 	print_to_stdout(" Tests:  ");
@@ -92,15 +100,15 @@ tester_run(Tester *self)
 	print_to_stdout("\n");
 
 	print_to_stdout(" Checks: ");
-	print_to_stdout(PRINT_COLOR_FG_BLUE, "{:>6}", self->passed_checks.count + self->failed_checks.count);
+	print_to_stdout(PRINT_COLOR_FG_BLUE, "{:>6}", checks_passed + checks_failed);
 	print_to_stdout(" | ");
-	print_to_stdout(self->passed_checks.count > 0 ? PRINT_COLOR_FG_GREEN : PRINT_COLOR_DEFAULT, "{:>6} passed", self->passed_checks.count);
+	print_to_stdout(checks_passed > 0 ? PRINT_COLOR_FG_GREEN : PRINT_COLOR_DEFAULT, "{:>6} passed", checks_passed);
 	print_to_stdout(" | ");
-	print_to_stdout(self->failed_checks.count > 0 ? PRINT_COLOR_FG_RED : PRINT_COLOR_DEFAULT, "{:>6} failed", self->failed_checks.count);
+	print_to_stdout(checks_failed > 0 ? PRINT_COLOR_FG_RED : PRINT_COLOR_DEFAULT, "{:>6} failed", checks_failed);
 	print_to_stdout("\n");
 
 	print_to_stdout(" Status: ");
-	if (tests_failed == 0 && self->failed_checks.count == 0)
+	if (tests_failed == 0)
 		print_to_stdout(PRINT_COLOR_FG_GREEN, "PASSED!\n");
 	else
 		print_to_stdout(PRINT_COLOR_FG_RED, "FAILED!\n");
