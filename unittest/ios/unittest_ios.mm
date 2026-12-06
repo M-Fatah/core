@@ -939,6 +939,6 @@ testWindowPresentation
 - (void)
 testCore
 {
-	XCTAssertTrue(tester_run(tester()));
+	XCTAssertTrue(tester_run(tester(), platform_get_logical_processor_count()));
 }
 @end
