@@ -532,7 +532,7 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 U64
 platform_path_write_file(const String &path, Memory_Block block)
 {
-	I32 file_handle = ::open(path.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRWXU);
+	I32 file_handle = ::open(path.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	if (file_handle == -1)
 		return 0;
 
@@ -675,7 +675,7 @@ platform_path_create_file(const String &directory, const String &name, memory::A
 	if (result.count == 0)
 		return result;
 
-	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRWXU);
+	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	if (file_handle == -1)
 	{
 		string_deinit(result);
@@ -1886,7 +1886,7 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 		case PLATFORM_FILE_MODE_READ_WRITE: flags = O_RDWR   | O_CREAT;           break;
 		case PLATFORM_FILE_MODE_APPEND:     flags = O_WRONLY | O_CREAT | O_APPEND; break;
 	}
-	int fd = ::open(path.data, flags, S_IRWXU);
+	int fd = ::open(path.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	return fd == -1 ? PLATFORM_FILE_HANDLE_INVALID : (Platform_File_Handle)((intptr_t)fd + 1);
 }
 
