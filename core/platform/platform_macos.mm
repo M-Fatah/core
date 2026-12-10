@@ -856,7 +856,7 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 U64
 platform_path_write_file(const String &path, Memory_Block block)
 {
-	I32 file_handle = ::open(path.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRWXU);
+	I32 file_handle = ::open(path.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	if (file_handle == -1)
 		return 0;
 
@@ -1001,7 +1001,7 @@ platform_path_create_file(const String &directory, const String &name, memory::A
 	if (result.count == 0)
 		return result;
 
-	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRWXU);
+	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	if (file_handle == -1)
 	{
 		string_deinit(result);
@@ -1932,7 +1932,7 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 	if (mode == PLATFORM_FILE_MODE_READ)
 		fd = ::open(path.data, flags);
 	else
-		fd = ::open(path.data, flags, S_IRWXU);
+		fd = ::open(path.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	return fd == -1 ? PLATFORM_FILE_HANDLE_INVALID : _platform_macos_file_handle_from_fd(fd);
 }
 

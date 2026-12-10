@@ -3,6 +3,7 @@
 #include <core/platform/platform.h>
 
 #if !PLATFORM_WINDOWS
+	#include <sys/stat.h>
 	#include <unistd.h>
 #endif
 
@@ -539,6 +540,11 @@ TESTER_TEST("[PLATFORM] directory deletion")
 	TESTER_CHECK(!platform_path_delete_directory(file, true));
 	TESTER_CHECK(!platform_path_delete_directory(nested));
 	TESTER_CHECK(platform_path_is_file(file));
+	#if !PLATFORM_WINDOWS
+		struct stat info = {};
+		TESTER_CHECK(::stat(file.data, &info) == 0);
+		TESTER_CHECK((info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0);
+	#endif
 
 	// A path view need not include the string's terminator.
 	String suffix = format("{}ignored", nested, memory::temp_allocator());
@@ -591,10 +597,16 @@ TESTER_TEST("[PLATFORM] file")
 		TESTER_CHECK(platform_path_delete_file(missing_filepath));
 	TESTER_CHECK(!platform_path_is_valid(missing_filepath));
 
+	platform_path_delete_file(filepath);
 	U64 written_size = platform_path_write_file(filepath.data, write_mem);
 	TESTER_CHECK(written_size == write_mem.size);
 	TESTER_CHECK(platform_path_is_valid(filepath));
 	TESTER_CHECK(platform_path_is_file(filepath));
+	#if !PLATFORM_WINDOWS
+		struct stat info = {};
+		TESTER_CHECK(::stat(filepath.data, &info) == 0);
+		TESTER_CHECK((info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0);
+	#endif
 
 	U64 file_size = platform_path_get_file_size(filepath);
 	TESTER_CHECK(file_size == write_mem.size);
@@ -687,6 +699,11 @@ TESTER_TEST("[PLATFORM] file handle")
 	TESTER_CHECK(platform_file_tell(file) == INITIAL_DATA_SIZE);
 	TESTER_CHECK(platform_file_size(file) == INITIAL_DATA_SIZE);
 	platform_file_close(file);
+	#if !PLATFORM_WINDOWS
+		struct stat info = {};
+		TESTER_CHECK(::stat(filepath.data, &info) == 0);
+		TESTER_CHECK((info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0);
+	#endif
 
 	file = platform_file_open(filepath, PLATFORM_FILE_MODE_READ);
 	TESTER_CHECK(file != PLATFORM_FILE_HANDLE_INVALID);
