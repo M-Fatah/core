@@ -478,6 +478,26 @@ platform_environment_variable_get(const char *name, memory::Allocator *allocator
 }
 
 // ============================================================
+// Processes
+// ============================================================
+
+struct Platform_Process_Result
+{
+	U32 error;
+	U32 exit_code;
+	I32 signal;
+};
+
+//
+// Runs a program without a shell and waits for it to finish. Arguments exclude
+// the program name. The child inherits the environment, directory and streams.
+// error is a platform error code for launch/wait failure; signal reports POSIX
+// signal termination. exit_code is meaningful when both are zero.
+//
+CORE_API Platform_Process_Result
+platform_process_run(String_View program, View<const String_View> arguments = {});
+
+// ============================================================
 // Resources
 // ============================================================
 

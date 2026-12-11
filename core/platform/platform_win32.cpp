@@ -484,6 +484,84 @@ platform_path_get_cache_directory(memory::Allocator *allocator)
 	return platform_path_get_temp_directory(allocator);
 }
 
+Platform_Process_Result
+platform_process_run(String_View program, View<const String_View> arguments)
+{
+	constexpr auto append_argument = [](String &command, String_View argument) {
+		string_append(command, '"');
+		U64 slashes = 0;
+		for (char character : argument)
+		{
+			if (character == '\\')
+			{
+				++slashes;
+				continue;
+			}
+			U64 count = character == '"' ? slashes * 2 + 1 : slashes;
+			for (U64 i = 0; i < count; ++i)
+				string_append(command, '\\');
+			string_append(command, character);
+			slashes = 0;
+		}
+		for (U64 i = 0; i < slashes * 2; ++i)
+			string_append(command, '\\');
+		string_append(command, '"');
+	};
+
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (program.count == 0)
+		return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
+
+	for (char character : program)
+	{
+		if (character == '\0' || character == '"')
+			return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
+	}
+
+	String command = string_init(memory::temp_allocator());
+	append_argument(command, program);
+	for (String_View argument : arguments)
+	{
+		for (char character : argument)
+		{
+			if (character == '\0')
+				return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
+		}
+
+		string_append(command, ' ');
+		append_argument(command, argument);
+	}
+
+	I32 count = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, command.data, -1, nullptr, 0);
+	if (count == 0)
+		return Platform_Process_Result{.error = ::GetLastError()};
+
+	wchar_t *wide = (wchar_t *)memory::allocate(memory::temp_allocator(), count * sizeof(wchar_t), alignof(wchar_t)).data;
+	if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, command.data, -1, wide, count) == 0)
+		return Platform_Process_Result{.error = ::GetLastError()};
+
+	STARTUPINFOW startup = {.cb = sizeof(STARTUPINFOW)};
+	PROCESS_INFORMATION process = {};
+	if (!::CreateProcessW(nullptr, wide, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process))
+		return Platform_Process_Result{.error = ::GetLastError()};
+
+	DEFER({
+		::CloseHandle(process.hThread);
+		::CloseHandle(process.hProcess);
+	});
+
+	if (::WaitForSingleObject(process.hProcess, INFINITE) == WAIT_FAILED)
+		return Platform_Process_Result{.error = ::GetLastError()};
+
+	DWORD code = 0;
+	if (!::GetExitCodeProcess(process.hProcess, &code))
+		return Platform_Process_Result{.error = ::GetLastError()};
+
+	return Platform_Process_Result{.exit_code = code};
+}
+
 String
 platform_environment_variable_get(const String &name, memory::Allocator *allocator)
 {

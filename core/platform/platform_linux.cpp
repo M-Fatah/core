@@ -13,6 +13,8 @@
 
 #include <stdio.h>
 #include <errno.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <poll.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -439,6 +441,57 @@ platform_path_get_cache_directory(memory::Allocator *allocator)
 	if (result.count > 0 && result[result.count - 1] != '/')
 		string_append(result, '/');
 	return result;
+}
+
+Platform_Process_Result
+platform_process_run(String_View program, View<const String_View> arguments)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (program.count == 0)
+		return Platform_Process_Result{.error = EINVAL};
+
+	for (char character : program)
+	{
+		if (character == '\0')
+			return Platform_Process_Result{.error = EINVAL};
+	}
+
+	Array<char *> argv = array_init_with_capacity<char *>(arguments.count + 2, memory::temp_allocator());
+	String executable = string_init(memory::temp_allocator());
+	string_append(executable, program);
+	array_push(argv, executable.data);
+	for (String_View argument : arguments)
+	{
+		for (char character : argument)
+		{
+			if (character == '\0')
+				return Platform_Process_Result{.error = EINVAL};
+		}
+
+		String text = string_init(memory::temp_allocator());
+		string_append(text, argument);
+		array_push(argv, text.data);
+	}
+	array_push(argv, (char *)nullptr);
+
+	pid_t process = 0;
+	I32 error = posix_spawnp(&process, executable.data, nullptr, nullptr, argv.data, environ);
+	if (error != 0)
+		return Platform_Process_Result{.error = (U32)error};
+
+	I32 status = 0;
+	while (waitpid(process, &status, 0) == -1)
+	{
+		if (errno != EINTR)
+			return Platform_Process_Result{.error = (U32)errno};
+	}
+
+	if (WIFSIGNALED(status))
+		return Platform_Process_Result{.signal = WTERMSIG(status)};
+
+	return Platform_Process_Result{.exit_code = (U32)WEXITSTATUS(status)};
 }
 
 String
