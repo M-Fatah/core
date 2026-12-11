@@ -30,6 +30,32 @@ tester_add_test(Tester *self, Tester_Test test)
 bool
 tester_run(Tester *self, U32 worker_count)
 {
+	return tester_run(self, {}, worker_count);
+}
+
+bool
+tester_run(Tester *self, String_View name, U32 worker_count)
+{
+	View<Tester_Test> selected = view_from(self->tests);
+	if (name.count > 0)
+	{
+		selected = View<Tester_Test>{};
+		for (Tester_Test &test : self->tests)
+		{
+			if (name != test.name)
+				continue;
+
+			selected = view_from(test);
+			break;
+		}
+
+		if (selected.count == 0)
+		{
+			print_to_stderr("Unknown test '{}'.\n", name);
+			return false;
+		}
+	}
+
 	Scheduler *scheduler = scheduler_init(Scheduler_Desc {
 		.worker_count = worker_count,
 		.worker_thread_name = "tester"
@@ -41,7 +67,7 @@ tester_run(Tester *self, U32 worker_count)
 	print_to_stdout(" Running tests...\n");
 
 	scheduler_parallel_for(scheduler, Scheduler_Parallel_For_Desc {
-		.count = (U32)self->tests.count,
+		.count = (U32)selected.count,
 		.chunk_size = 1,
 		.function = +[](U32 begin, U32 end, void *data) {
 			Tester_Test *tests = (Tester_Test *)data;
@@ -52,14 +78,14 @@ tester_run(Tester *self, U32 worker_count)
 				tests[i].function(&tests[i]);
 			}
 		},
-		.data = self->tests.data
+		.data = selected.data
 	});
 
 	U64 tests_passed = 0;
 	U64 tests_failed = 0;
 	U64 checks_passed = 0;
 	U64 checks_failed = 0;
-	for (const Tester_Test &test : self->tests)
+	for (const Tester_Test &test : selected)
 	{
 		checks_passed += test.passed_checks;
 		checks_failed += test.failed_checks.count;

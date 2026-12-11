@@ -134,6 +134,8 @@ Use `TESTER_TEST` to register tests and `TESTER_CHECK` for assertions. `tester_r
 
 Complete registration before running the suite, and run only one invocation at a time on the same `Tester`.
 
+Pass the exact registered name to run one test, for example `tester_run(tester(), view_from("[CORE]: Tester Checks"))`. An unknown name fails the run.
+
 ### iOS
 
 Generate an Xcode project and build the UIKit-hosted XCTest bundle for the simulator:
