@@ -4,6 +4,7 @@
 #include "core/defines.h"
 #include "core/print.h"
 #include "core/containers/array.h"
+#include "core/containers/view.h"
 #include "core/platform/platform.h"
 
 #define TESTER_TEST(name) _TESTER_TEST_IMPL(name, __COUNTER__)
@@ -32,8 +33,8 @@ struct Tester_Test
 {
 	const char *name;
 	void (*function)(Tester_Test *self);
-	U64 passed_checks = 0;
-	Array<Tester_Check> failed_checks = array_init<Tester_Check>();
+	U64 passed_checks;
+	Array<Tester_Check> failed_checks;
 };
 
 struct Tester;
@@ -46,3 +47,6 @@ tester_add_test(Tester *self, Tester_Test test);
 
 CORE_API bool
 tester_run(Tester *self, U32 worker_count = platform_get_logical_processor_count());
+
+CORE_API bool
+tester_run(Tester *self, String_View name, U32 worker_count = platform_get_logical_processor_count());
