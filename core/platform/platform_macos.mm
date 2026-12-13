@@ -768,55 +768,136 @@ platform_path_get_cache_directory(memory::Allocator *allocator)
 	return result;
 }
 
-Platform_Process_Result
-platform_process_run(String_View program, View<const String_View> arguments)
+inline static I32
+_platform_macos_process_spawn(String_View program, View<const String_View> arguments, pid_t *process, posix_spawn_file_actions_t *actions = nullptr, posix_spawnattr_t *attributes = nullptr)
 {
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
 	if (program.count == 0)
-		return Platform_Process_Result{.error = EINVAL};
-
-	for (char character : program)
-	{
-		if (character == '\0')
-			return Platform_Process_Result{.error = EINVAL};
-	}
+		return EINVAL;
 
 	Array<char *> argv = array_init_with_capacity<char *>(arguments.count + 2, memory::temp_allocator());
-	String executable = string_init(memory::temp_allocator());
-	string_append(executable, program);
-	array_push(argv, executable.data);
-	for (String_View argument : arguments)
+	for (U64 i = 0; i <= arguments.count; ++i)
 	{
+		String_View argument = i == 0 ? program : arguments[i - 1];
 		for (char character : argument)
 		{
 			if (character == '\0')
-				return Platform_Process_Result{.error = EINVAL};
+				return EINVAL;
 		}
 
-		String text = string_init(memory::temp_allocator());
+		String text = string_with_capacity(argument.count + 1, memory::temp_allocator());
 		string_append(text, argument);
 		array_push(argv, text.data);
 	}
 	array_push(argv, (char *)nullptr);
 
-	pid_t process = 0;
-	I32 error = posix_spawnp(&process, executable.data, nullptr, nullptr, argv.data, *_NSGetEnviron());
-	if (error != 0)
-		return Platform_Process_Result{.error = (U32)error};
+	return posix_spawnp(process, argv[0], actions, attributes, argv.data, *_NSGetEnviron());
+}
 
+inline static Platform_Process_Result
+_platform_macos_process_wait(pid_t process, Platform_Process_Result result = {})
+{
 	I32 status = 0;
 	while (waitpid(process, &status, 0) == -1)
 	{
-		if (errno != EINTR)
-			return Platform_Process_Result{.error = (U32)errno};
+		if (errno == EINTR)
+			continue;
+
+		if (result.error == 0)
+			result.error = (U32)errno;
+		return result;
 	}
 
 	if (WIFSIGNALED(status))
-		return Platform_Process_Result{.signal = WTERMSIG(status)};
+		result.signal = WTERMSIG(status);
+	else
+		result.exit_code = (U32)WEXITSTATUS(status);
+	return result;
+}
 
-	return Platform_Process_Result{.exit_code = (U32)WEXITSTATUS(status)};
+Platform_Process_Result
+platform_process_run(String_View program, View<const String_View> arguments)
+{
+	pid_t process = 0;
+	I32 error = _platform_macos_process_spawn(program, arguments, &process);
+	if (error != 0)
+		return Platform_Process_Result{.error = (U32)error};
+
+	return _platform_macos_process_wait(process);
+}
+
+Platform_Process_Result
+platform_process_run_capture(String_View program, View<const String_View> arguments, memory::Allocator *output_allocator)
+{
+	pid_t process = 0;
+	Platform_Process_Result result = {};
+	{
+		I32 descriptors[2];
+		if (::pipe(descriptors) != 0)
+			return Platform_Process_Result{.error = (U32)errno};
+		DEFER(::close(descriptors[0]));
+
+		// The parent must release its write end before reading to EOF.
+		{
+			DEFER(::close(descriptors[1]));
+
+			for (I32 descriptor : descriptors)
+			{
+				if (::fcntl(descriptor, F_SETFD, FD_CLOEXEC) < 0)
+					return Platform_Process_Result{.error = (U32)errno};
+			}
+
+			posix_spawn_file_actions_t actions;
+			I32 error = posix_spawn_file_actions_init(&actions);
+			if (error != 0)
+				return Platform_Process_Result{.error = (U32)error};
+			DEFER(posix_spawn_file_actions_destroy(&actions));
+
+			error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+			if (error == 0)
+				error = posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDOUT_FILENO);
+			if (error == 0)
+				error = posix_spawn_file_actions_adddup2(&actions, descriptors[1], STDERR_FILENO);
+			if (error != 0)
+				return Platform_Process_Result{.error = (U32)error};
+
+			// Another thread may still be setting FD_CLOEXEC on its pipe.
+			posix_spawnattr_t attributes;
+			error = posix_spawnattr_init(&attributes);
+			if (error != 0)
+				return Platform_Process_Result{.error = (U32)error};
+			DEFER(posix_spawnattr_destroy(&attributes));
+
+			error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
+			if (error == 0)
+				error = _platform_macos_process_spawn(program, arguments, &process, &actions, &attributes);
+			if (error != 0)
+				return Platform_Process_Result{.error = (U32)error};
+		}
+
+		// Waiting first could block the child on a full pipe.
+		result.output = string_init(output_allocator);
+		char buffer[BUFSIZ];
+		while (true)
+		{
+			I64 count = ::read(descriptors[0], buffer, sizeof(buffer));
+			if (count == 0)
+				break;
+			if (count < 0)
+			{
+				if (errno == EINTR)
+					continue;
+				result.error = (U32)errno;
+				break;
+			}
+
+			string_append(result.output, buffer, count);
+		}
+	}
+
+	return _platform_macos_process_wait(process, result);
 }
 
 String

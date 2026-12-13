@@ -680,45 +680,49 @@ TESTER_TEST("[CONTAINERS]: String")
 
 	// ("trim")
 	{
-		auto s1 = string_from(" Hello, World! ");
-		DEFER(string_deinit(s1));
+		String text = string_from("**  Hello, World!  **");
+		DEFER(string_deinit(text));
+		char *data = text.data;
+		U64 capacity = text.capacity;
 
-		string_trim(s1, string_literal(" "));
+		string_trim(text, string_literal("*"));
+		TESTER_CHECK(text == "  Hello, World!  ");
+		TESTER_CHECK(text.data == data && text.capacity == capacity);
+		TESTER_CHECK(text.data[text.count] == '\0');
 
-		auto expected = "Hello, World!";
-		TESTER_CHECK(s1.count == 13);
-		TESTER_CHECK(s1.capacity == 14);
-		for (U64 i = 0; i < s1.count; ++i)
-			TESTER_CHECK(s1[i] == expected[i]);
-		TESTER_CHECK(s1.data[s1.count] == '\0');
+		string_trim_left(text, " ");
+		TESTER_CHECK(text == "Hello, World!  ");
+		TESTER_CHECK(text.data == data && text.capacity == capacity);
+		TESTER_CHECK(text.data[text.count] == '\0');
 
-		// ====================== //
-		string_trim_left(s1, string_literal("H"));
-		TESTER_CHECK(s1.count == 12);
-		TESTER_CHECK(s1.capacity == 13);
-		for (U64 i = 1; i < s1.count; ++i)
-			TESTER_CHECK(s1[i - 1] == expected[i]);
-		TESTER_CHECK(s1.data[s1.count] == '\0');
+		string_trim_right(text, " ");
+		TESTER_CHECK(text == "Hello, World!");
+		TESTER_CHECK(text.data == data && text.capacity == capacity);
+		TESTER_CHECK(text.data[text.count] == '\0');
 
-		// ====================== //
-		string_trim_right(s1, string_literal("!"));
-		TESTER_CHECK(s1.count == 11);
-		TESTER_CHECK(s1.capacity == 12);
-		for (U64 i = 1; i < s1.count; ++i)
-			TESTER_CHECK(s1[i - 1] == expected[i]);
-		TESTER_CHECK(s1.data[s1.count] == '\0');
+		string_clear(text);
+		string_append(text, "\t Hello, World! \r\n");
+		string_trim_whitespace(text);
+		TESTER_CHECK(text == "Hello, World!");
+		TESTER_CHECK(text.data == data && text.capacity == capacity);
+		TESTER_CHECK(text.data[text.count] == '\0');
 
-		// ====================== //
-		auto s2 = string_from(" Hello, World! ");
-		DEFER(string_deinit(s2));
+		string_clear(text);
+		string_append(text, "\r\n");
+		string_trim_right(text, "\r\n");
+		TESTER_CHECK(text.count == 0);
+		TESTER_CHECK(text.data[0] == '\0');
 
-		string_trim_whitespace(s2);
+		string_append(text, "  ");
+		string_trim_left(text, " ");
+		TESTER_CHECK(text.count == 0);
+		TESTER_CHECK(text.data[0] == '\0');
 
-		TESTER_CHECK(s2.count == 13);
-		TESTER_CHECK(s2.capacity == 14);
-		for (U64 i = 0; i < s2.count; ++i)
-			TESTER_CHECK(s2[i] == expected[i]);
-		TESTER_CHECK(s2.data[s2.count] == '\0');
+		string_append(text, " \t\v\f\r\n");
+		string_trim_whitespace(text);
+		TESTER_CHECK(text.count == 0);
+		TESTER_CHECK(text.data == data && text.capacity == capacity);
+		TESTER_CHECK(text.data[0] == '\0');
 	}
 
 	// ("split")

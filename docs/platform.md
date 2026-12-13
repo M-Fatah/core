@@ -34,6 +34,20 @@ Cancellation requires exclusive use of that standard stream for the duration of 
 
 The `platform_stream_supports_color(void *stream)` query takes a borrowed C output stream (`FILE *`), such as `stdout` or `stderr`, and reports whether it can display ANSI colors. Redirected files and pipes return false. Windows checks the console's virtual terminal processing mode. On POSIX, the stream must be a terminal and `TERM` must differ from `dumb` when set.
 
+## Processes
+
+On Windows, Linux and macOS, `platform_process_run` and `platform_process_run_capture` run a program without a shell and wait for it to finish. Pass each argument separately, omitting the program name. Both inherit the working directory and environment. Use `platform_process_run` to inherit the standard streams. On Windows, this passes only the standard handles to the child and connects missing streams to `NUL`.
+
+```cpp
+const String_View arguments[] = {view_from("--version")};
+Platform_Process_Result result = platform_process_run_capture(view_from("git"), view_from(arguments));
+DEFER(string_deinit(result.output));
+```
+
+`platform_process_run_capture` disconnects standard input and captures standard output and standard error together in `result.output`. The final allocator argument defaults to `memory::heap_allocator()`. The string contains the bytes received, including any trailing newlines, even if the program failed. The caller owns it and must release it or reset its arena after use.
+
+Check `result.error` for a platform error and `result.signal` for termination by a POSIX signal. When both are zero, `result.exit_code` is the program's exit status.
+
 ## File I/O
 
 ```cpp
