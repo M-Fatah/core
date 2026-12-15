@@ -651,15 +651,12 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 U64
 platform_path_write_file(const String &path, Memory_Block block)
 {
-	I32 file_handle = ::open(path.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
-	if (file_handle == -1)
+	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_WRITE);
+	if (file == PLATFORM_FILE_HANDLE_INVALID)
 		return 0;
+	DEFER(platform_file_close(file));
 
-	I64 bytes_written = ::write(file_handle, block.data, block.size);
-	validate(::close(file_handle) == 0, "[PLATFORM]: Failed to close file handle.");
-	if (bytes_written == -1)
-		return 0;
-	return bytes_written;
+	return platform_file_write(file, block.data, block.size);
 }
 
 inline static bool
@@ -2031,8 +2028,20 @@ platform_file_read(Platform_File_Handle handle, void *data, U64 size)
 U64
 platform_file_write(Platform_File_Handle handle, const void *data, U64 size)
 {
-	ssize_t bytes_written = ::write((int)((intptr_t)handle - 1), data, size);
-	return bytes_written < 0 ? 0 : (U64)bytes_written;
+	I32 fd = (I32)((intptr_t)handle - 1);
+	U64 bytes_written = 0;
+	while (bytes_written < size)
+	{
+		U64 bytes_to_write = u64_min(size - bytes_written, SSIZE_MAX);
+		ssize_t count = ::write(fd, (const U8 *)data + bytes_written, (size_t)bytes_to_write);
+		if (count < 0 && errno == EINTR)
+			continue;
+		if (count <= 0)
+			break;
+
+		bytes_written += (U64)count;
+	}
+	return bytes_written;
 }
 
 bool
@@ -2230,6 +2239,12 @@ platform_path_copy_file(const String &from, const String &to)
 	}
 
 	return true;
+}
+
+bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	return ::rename(source.data, destination.data) == 0;
 }
 
 bool

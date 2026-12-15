@@ -655,11 +655,20 @@ TESTER_TEST("[PLATFORM] file")
 	TESTER_CHECK(missing_content.count == 0);
 	TESTER_CHECK(missing_content.data[0] == '\0');
 
+	TESTER_CHECK(platform_path_replace_file(copy_filepath, missing_filepath));
+	TESTER_CHECK(!platform_path_is_valid(copy_filepath));
+	TESTER_CHECK(platform_path_read_file(missing_filepath, memory::temp_allocator()) == TRUNCATED_CONTENT);
+
+	TESTER_CHECK(platform_path_replace_file(missing_filepath, filepath));
+	TESTER_CHECK(!platform_path_is_valid(missing_filepath));
+	TESTER_CHECK(platform_path_read_file(filepath, memory::temp_allocator()) == TRUNCATED_CONTENT);
+
+	TESTER_CHECK(!platform_path_replace_file(missing_filepath, filepath));
+	TESTER_CHECK(platform_path_read_file(filepath, memory::temp_allocator()) == TRUNCATED_CONTENT);
+
 	TESTER_CHECK(platform_path_delete_file(filepath));
-	TESTER_CHECK(platform_path_delete_file(copy_filepath));
 	TESTER_CHECK(platform_path_delete_file(empty_filepath));
 	TESTER_CHECK(!platform_path_is_valid(filepath));
-	TESTER_CHECK(!platform_path_is_valid(copy_filepath));
 	TESTER_CHECK(!platform_path_is_valid(empty_filepath));
 }
 

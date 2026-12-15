@@ -311,6 +311,27 @@ platform_path_copy_file(const char *from, const char *to)
 }
 
 CORE_API bool
+platform_path_replace_file(const String &source, const String &destination);
+
+inline static bool
+platform_path_replace_file(const String &source, const char *destination)
+{
+	return platform_path_replace_file(source, string_literal(destination));
+}
+
+inline static bool
+platform_path_replace_file(const char *source, const String &destination)
+{
+	return platform_path_replace_file(string_literal(source), destination);
+}
+
+inline static bool
+platform_path_replace_file(const char *source, const char *destination)
+{
+	return platform_path_replace_file(string_literal(source), string_literal(destination));
+}
+
+CORE_API bool
 platform_path_delete_file(const String &path);
 
 inline static bool

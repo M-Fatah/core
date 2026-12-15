@@ -735,12 +735,9 @@ platform_path_write_file(const String &path, Memory_Block block)
 	if (file_handle == INVALID_HANDLE_VALUE)
 		return 0;
 
-	DWORD bytes_written = 0;
-	::WriteFile(file_handle, block.data, (DWORD)block.size, &bytes_written, 0);
-	validate(::CloseHandle(file_handle));
-	validate(bytes_written == block.size);
+	DEFER(validate(::CloseHandle(file_handle), "[PLATFORM][WINDOWS]: Failed to close file handle."));
 
-	return (U64)bytes_written;
+	return platform_file_write(file_handle, block.data, block.size);
 }
 
 Platform_File_Handle
@@ -791,9 +788,17 @@ platform_file_read(Platform_File_Handle handle, void *data, U64 size)
 U64
 platform_file_write(Platform_File_Handle handle, const void *data, U64 size)
 {
-	DWORD bytes_written = 0;
-	::WriteFile((HANDLE)handle, data, (DWORD)size, &bytes_written, nullptr);
-	return (U64)bytes_written;
+	U64 bytes_written = 0;
+	while (bytes_written < size)
+	{
+		DWORD bytes_to_write = (DWORD)u64_min(size - bytes_written, U32_MAX);
+		DWORD count = 0;
+		if (!::WriteFile((HANDLE)handle, (const U8 *)data + bytes_written, bytes_to_write, &count, nullptr) || count == 0)
+			break;
+
+		bytes_written += count;
+	}
+	return bytes_written;
 }
 
 bool
@@ -2036,13 +2041,19 @@ platform_path_get_file_size(const String &path)
 bool
 platform_path_copy_file(const String &from, const String &to)
 {
-	return CopyFileA(from.data, to.data, false);
+	return ::CopyFileA(from.data, to.data, false);
+}
+
+bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	return ::MoveFileExA(source.data, destination.data, MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
 bool
 platform_path_delete_file(const String &path)
 {
-	return DeleteFileA(path.data);
+	return ::DeleteFileA(path.data);
 }
 
 String
