@@ -2390,7 +2390,7 @@ _platform_ios_file_descriptor_write(I32 fd, const void *data, U64 size)
 	U64 bytes_written = 0;
 	while (bytes_written < size)
 	{
-		U64 bytes_to_write = u64_min(size - bytes_written, (U64)SSIZE_MAX);
+		U64 bytes_to_write = u64_min(size - bytes_written, (U64)INT_MAX);
 		I64 result = ::write(fd, cursor + bytes_written, (size_t)bytes_to_write);
 		if (result == 0)
 			break;
@@ -3184,6 +3184,15 @@ platform_path_copy_file(const String &from, const String &to)
 			copied = false;
 	}
 	return copied;
+}
+
+bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	if (string_starts_with(source, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX) || string_starts_with(destination, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
+		return false;
+
+	return ::rename(source.data, destination.data) == 0;
 }
 
 bool

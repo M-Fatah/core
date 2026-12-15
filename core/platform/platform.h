@@ -311,6 +311,27 @@ platform_path_copy_file(const char *from, const char *to)
 }
 
 CORE_API bool
+platform_path_replace_file(const String &source, const String &destination);
+
+inline static bool
+platform_path_replace_file(const String &source, const char *destination)
+{
+	return platform_path_replace_file(source, string_literal(destination));
+}
+
+inline static bool
+platform_path_replace_file(const char *source, const String &destination)
+{
+	return platform_path_replace_file(string_literal(source), destination);
+}
+
+inline static bool
+platform_path_replace_file(const char *source, const char *destination)
+{
+	return platform_path_replace_file(string_literal(source), string_literal(destination));
+}
+
+CORE_API bool
 platform_path_delete_file(const String &path);
 
 inline static bool
@@ -486,16 +507,25 @@ struct Platform_Process_Result
 	U32 error;
 	U32 exit_code;
 	I32 signal;
+	String output;
 };
 
 //
 // Runs a program without a shell and waits for it to finish. Arguments exclude
-// the program name. The child inherits the environment, directory and streams.
-// error is a platform error code for launch/wait failure; signal reports POSIX
+// the program name. The child inherits the environment and directory.
+// platform_process_run inherits the standard streams.
+// error reports a platform launch, capture or wait error. signal reports POSIX
 // signal termination. exit_code is meaningful when both are zero.
 //
 CORE_API Platform_Process_Result
 platform_process_run(String_View program, View<const String_View> arguments = {});
+
+//
+// Runs noninteractively with stdin disconnected. Captures stdout and stderr
+// together. Release the returned output with string_deinit even on failure.
+//
+CORE_API Platform_Process_Result
+platform_process_run_capture(String_View program, View<const String_View> arguments = {}, memory::Allocator *output_allocator = memory::heap_allocator());
 
 // ============================================================
 // Resources

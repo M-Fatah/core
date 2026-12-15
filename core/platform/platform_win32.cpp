@@ -484,82 +484,158 @@ platform_path_get_cache_directory(memory::Allocator *allocator)
 	return platform_path_get_temp_directory(allocator);
 }
 
-Platform_Process_Result
-platform_process_run(String_View program, View<const String_View> arguments)
+inline static U32
+_platform_win32_process_start(String_View program, View<const String_View> arguments, HANDLE input, HANDLE output, HANDLE error, HANDLE &handle)
 {
-	constexpr auto append_argument = [](String &command, String_View argument) {
-		string_append(command, '"');
-		U64 slashes = 0;
-		for (char character : argument)
-		{
-			if (character == '\\')
-			{
-				++slashes;
-				continue;
-			}
-			U64 count = character == '"' ? slashes * 2 + 1 : slashes;
-			for (U64 i = 0; i < count; ++i)
-				string_append(command, '\\');
-			string_append(command, character);
-			slashes = 0;
-		}
-		for (U64 i = 0; i < slashes * 2; ++i)
-			string_append(command, '\\');
-		string_append(command, '"');
-	};
-
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
 	if (program.count == 0)
-		return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
-
-	for (char character : program)
-	{
-		if (character == '\0' || character == '"')
-			return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
-	}
+		return ERROR_INVALID_PARAMETER;
 
 	String command = string_init(memory::temp_allocator());
-	append_argument(command, program);
-	for (String_View argument : arguments)
+	for (U64 i = 0; i <= arguments.count; ++i)
 	{
+		String_View argument = i == 0 ? program : arguments[i - 1];
+		if (argument.count >= I32_MAX)
+			return ERROR_FILENAME_EXCED_RANGE;
+
+		if (i != 0)
+			string_append(command, ' ');
+		string_append(command, '"');
+
+		// Backslashes are doubled only before a quote, including the closing one.
+		I32 slashes = 0;
 		for (char character : argument)
 		{
-			if (character == '\0')
-				return Platform_Process_Result{.error = ERROR_INVALID_PARAMETER};
-		}
+			if (character == '\0' || (i == 0 && character == '"'))
+				return ERROR_INVALID_PARAMETER;
 
-		string_append(command, ' ');
-		append_argument(command, argument);
+			if (character == '"')
+				string_append(command, '\\', slashes + 1);
+			string_append(command, character);
+			slashes = character == '\\' ? slashes + 1 : 0;
+		}
+		string_append(command, '\\', slashes);
+		string_append(command, '"');
 	}
 
 	I32 count = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, command.data, -1, nullptr, 0);
 	if (count == 0)
-		return Platform_Process_Result{.error = ::GetLastError()};
+		return ::GetLastError();
 
 	wchar_t *wide = (wchar_t *)memory::allocate(memory::temp_allocator(), count * sizeof(wchar_t), alignof(wchar_t)).data;
 	if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, command.data, -1, wide, count) == 0)
-		return Platform_Process_Result{.error = ::GetLastError()};
+		return ::GetLastError();
 
-	STARTUPINFOW startup = {.cb = sizeof(STARTUPINFOW)};
-	PROCESS_INFORMATION process = {};
-	if (!::CreateProcessW(nullptr, wide, nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process))
-		return Platform_Process_Result{.error = ::GetLastError()};
-
+	// Restrict both launch paths so another child cannot keep a capture pipe open.
+	HANDLE streams[] = {input, output, error};
+	U64 inherited = 0;
 	DEFER({
-		::CloseHandle(process.hThread);
-		::CloseHandle(process.hProcess);
+		for (U64 i = 0; i < inherited; ++i)
+			::CloseHandle(streams[i]);
 	});
 
-	if (::WaitForSingleObject(process.hProcess, INFINITE) == WAIT_FAILED)
-		return Platform_Process_Result{.error = ::GetLastError()};
+	HANDLE parent = ::GetCurrentProcess();
+	for (HANDLE &stream : streams)
+	{
+		if (stream == nullptr || stream == INVALID_HANDLE_VALUE)
+		{
+			SECURITY_ATTRIBUTES security = {.nLength = sizeof(SECURITY_ATTRIBUTES), .bInheritHandle = TRUE};
+			stream = ::CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
+			if (stream == INVALID_HANDLE_VALUE)
+				return ::GetLastError();
+		}
+		else if (!::DuplicateHandle(parent, stream, parent, &stream, 0, TRUE, DUPLICATE_SAME_ACCESS))
+		{
+			return ::GetLastError();
+		}
+		++inherited;
+	}
 
-	DWORD code = 0;
-	if (!::GetExitCodeProcess(process.hProcess, &code))
-		return Platform_Process_Result{.error = ::GetLastError()};
+	STARTUPINFOEXW startup = {};
+	startup.StartupInfo.cb = sizeof(STARTUPINFOEXW);
+	startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	startup.StartupInfo.hStdInput = streams[0];
+	startup.StartupInfo.hStdOutput = streams[1];
+	startup.StartupInfo.hStdError = streams[2];
 
-	return Platform_Process_Result{.exit_code = code};
+	constexpr DWORD attribute_count = 1;
+	SIZE_T size = 0;
+	::InitializeProcThreadAttributeList(nullptr, attribute_count, 0, &size);
+	startup.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)memory::allocate(memory::temp_allocator(), size, alignof(void *)).data;
+	if (!::InitializeProcThreadAttributeList(startup.lpAttributeList, attribute_count, 0, &size))
+		return ::GetLastError();
+	DEFER(::DeleteProcThreadAttributeList(startup.lpAttributeList));
+
+	if (!::UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, streams, sizeof(streams), nullptr, nullptr))
+		return ::GetLastError();
+
+	PROCESS_INFORMATION process;
+	if (!::CreateProcessW(nullptr, wide, nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo, &process))
+		return ::GetLastError();
+
+	::CloseHandle(process.hThread);
+	handle = process.hProcess;
+	return 0;
+}
+
+inline static Platform_Process_Result
+_platform_win32_process_wait(HANDLE handle, Platform_Process_Result result = {})
+{
+	DEFER(::CloseHandle(handle));
+
+	DWORD code;
+	if (::WaitForSingleObject(handle, INFINITE) == WAIT_FAILED || !::GetExitCodeProcess(handle, &code))
+		result.error = ::GetLastError();
+	else
+		result.exit_code = code;
+	return result;
+}
+
+Platform_Process_Result
+platform_process_run(String_View program, View<const String_View> arguments)
+{
+	HANDLE input = ::GetStdHandle(STD_INPUT_HANDLE);
+	HANDLE output = ::GetStdHandle(STD_OUTPUT_HANDLE);
+	HANDLE error_output = ::GetStdHandle(STD_ERROR_HANDLE);
+	HANDLE handle;
+	U32 error = _platform_win32_process_start(program, arguments, input, output, error_output, handle);
+	if (error != 0)
+		return Platform_Process_Result{.error = error};
+
+	return _platform_win32_process_wait(handle);
+}
+
+Platform_Process_Result
+platform_process_run_capture(String_View program, View<const String_View> arguments, memory::Allocator *output_allocator)
+{
+	HANDLE handle;
+	Platform_Process_Result result = {};
+	{
+		HANDLE reader, writer;
+		if (!::CreatePipe(&reader, &writer, nullptr, 0))
+			return Platform_Process_Result{.error = ::GetLastError()};
+		DEFER(::CloseHandle(reader));
+
+		U32 error = _platform_win32_process_start(program, arguments, nullptr, writer, writer, handle);
+		::CloseHandle(writer);
+		if (error != 0)
+			return Platform_Process_Result{.error = error};
+
+		// Drain the pipe before waiting. A child can fill it before exiting.
+		result.output = string_init(output_allocator);
+		char buffer[BUFSIZ];
+		DWORD count;
+		while (::ReadFile(reader, buffer, sizeof(buffer), &count, nullptr))
+			string_append(result.output, buffer, count);
+
+		error = ::GetLastError();
+		if (error != ERROR_BROKEN_PIPE)
+			result.error = error;
+	}
+
+	return _platform_win32_process_wait(handle, result);
 }
 
 String
@@ -659,12 +735,9 @@ platform_path_write_file(const String &path, Memory_Block block)
 	if (file_handle == INVALID_HANDLE_VALUE)
 		return 0;
 
-	DWORD bytes_written = 0;
-	::WriteFile(file_handle, block.data, (DWORD)block.size, &bytes_written, 0);
-	validate(::CloseHandle(file_handle));
-	validate(bytes_written == block.size);
+	DEFER(validate(::CloseHandle(file_handle), "[PLATFORM][WINDOWS]: Failed to close file handle."));
 
-	return (U64)bytes_written;
+	return platform_file_write(file_handle, block.data, block.size);
 }
 
 Platform_File_Handle
@@ -715,9 +788,17 @@ platform_file_read(Platform_File_Handle handle, void *data, U64 size)
 U64
 platform_file_write(Platform_File_Handle handle, const void *data, U64 size)
 {
-	DWORD bytes_written = 0;
-	::WriteFile((HANDLE)handle, data, (DWORD)size, &bytes_written, nullptr);
-	return (U64)bytes_written;
+	U64 bytes_written = 0;
+	while (bytes_written < size)
+	{
+		DWORD bytes_to_write = (DWORD)u64_min(size - bytes_written, U32_MAX);
+		DWORD count = 0;
+		if (!::WriteFile((HANDLE)handle, (const U8 *)data + bytes_written, bytes_to_write, &count, nullptr) || count == 0)
+			break;
+
+		bytes_written += count;
+	}
+	return bytes_written;
 }
 
 bool
@@ -1960,13 +2041,19 @@ platform_path_get_file_size(const String &path)
 bool
 platform_path_copy_file(const String &from, const String &to)
 {
-	return CopyFileA(from.data, to.data, false);
+	return ::CopyFileA(from.data, to.data, false);
+}
+
+bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	return ::MoveFileExA(source.data, destination.data, MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
 bool
 platform_path_delete_file(const String &path)
 {
-	return DeleteFileA(path.data);
+	return ::DeleteFileA(path.data);
 }
 
 String

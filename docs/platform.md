@@ -34,6 +34,20 @@ Cancellation requires exclusive use of that standard stream for the duration of 
 
 The `platform_stream_supports_color(void *stream)` query takes a borrowed C output stream (`FILE *`), such as `stdout` or `stderr`, and reports whether it can display ANSI colors. Redirected files and pipes return false. Windows checks the console's virtual terminal processing mode. On POSIX, the stream must be a terminal and `TERM` must differ from `dumb` when set.
 
+## Processes
+
+On Windows, Linux and macOS, `platform_process_run` and `platform_process_run_capture` run a program without a shell and wait for it to finish. Pass each argument separately, omitting the program name. Both inherit the working directory and environment. Use `platform_process_run` to inherit the standard streams. On Windows, this passes only the standard handles to the child and connects missing streams to `NUL`.
+
+```cpp
+const String_View arguments[] = {view_from("--version")};
+Platform_Process_Result result = platform_process_run_capture(view_from("git"), view_from(arguments));
+DEFER(string_deinit(result.output));
+```
+
+`platform_process_run_capture` disconnects standard input and captures standard output and standard error together in `result.output`. The final allocator argument defaults to `memory::heap_allocator()`. The string contains the bytes received, including any trailing newlines, even if the program failed. The caller owns it and must release it or reset its arena after use.
+
+Check `result.error` for a platform error and `result.signal` for termination by a POSIX signal. When both are zero, `result.exit_code` is the program's exit status.
+
 ## File I/O
 
 ```cpp
@@ -60,7 +74,7 @@ if (file != PLATFORM_FILE_HANDLE_INVALID)
 U64 bytes_written = platform_path_write_file("copy.bin", block);
 ```
 
-`platform_path_read_file` owns its returned `String` through the requested allocator and preserves binary bytes, including embedded nulls. `platform_path_write_file` creates or truncates its destination and returns the number of bytes written. Handle-based reads and writes operate on caller-owned memory. `platform_file_size(handle)` returns the size of an open regular file in bytes, including zero for an empty file. It returns `U64_MAX` for an invalid handle, a non-regular file, or a failed query.
+`platform_path_read_file` owns its returned `String` through the requested allocator and preserves binary bytes, including embedded nulls. `platform_path_write_file` creates or truncates its destination. Both `platform_path_write_file` and `platform_file_write` retry short writes and return the total number of bytes written. Compare the result with the requested size to detect an incomplete write. Handle-based reads and writes operate on caller-owned memory. `platform_file_size(handle)` returns the size of an open regular file in bytes, including zero for an empty file. It returns `U64_MAX` for an invalid handle, a non-regular file, or a failed query.
 
 `platform_path_delete_directory(path, recursive = false)` removes an empty filesystem directory. Pass `true` to remove its contents and then the directory. Recursive deletion removes symbolic links and Windows reparse points without traversing their targets. The caller must own the tree and prevent concurrent changes while it is being removed. The function returns `false` for a missing path or an OS failure; recursive failure may leave a partially removed tree. Paths may be borrowed `String_View` ranges without a terminator. Empty paths and embedded nulls are rejected. This operation accepts native filesystem paths, not iOS document tokens or Android content URIs.
 
@@ -192,6 +206,8 @@ Array<String> pngs = platform_path_list_files_recursive(folder, "png", {}, memor
 `platform_path_list_files_recursive` accepts an optional third argument, `View<const String_View> excluded_directories`, followed by the result allocator. Each name excludes matching child directories and their descendants before traversal, at any depth. The starting directory is always visited. Names match whole directory components, ignoring ASCII case on Windows and matching case on other platforms, including document providers. The borrowed names need not be null-terminated and remain valid for the call. An empty view preserves ordinary recursive listing.
 
 `platform_path_create_file` and `platform_path_create_directory` create a child inside the supplied directory. `platform_path_rename` keeps the item in its current directory and changes only its name. `platform_path_move` moves the item into the supplied destination directory and keeps the current name. File copy replaces an existing destination; file deletion does not delete directories.
+
+`platform_path_replace_file(source, destination)` moves a file to a new or existing path on the same filesystem in a single rename. A failed rename leaves the previous destination intact. Both arguments must be filesystem paths. Android content URIs and iOS document tokens are unsupported.
 
 ---
 

@@ -237,7 +237,7 @@ _platform_android_write(I32 fd, const void *data, U64 size)
 		{
 			if (errno == EINTR)
 				continue;
-			return -1;
+			return bytes_written == 0 ? -1 : (I64)bytes_written;
 		}
 
 		bytes_written += (U64)result;
@@ -4052,6 +4052,15 @@ platform_path_copy_file(const String &from, const String &to)
 	}
 
 	return true;
+}
+
+bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	if (_platform_android_is_content_uri(source.data) || _platform_android_is_content_uri(destination.data))
+		return false;
+
+	return ::rename(source.data, destination.data) == 0;
 }
 
 bool

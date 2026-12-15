@@ -482,62 +482,17 @@ string_remove_last(String &self)
 }
 
 inline static void
-string_trim(String &self, const String &to_trim)
-{
-	U64 substring_start  = 0;
-	U64 substring_length = self.count;
-	for (U64 i = 0; i < self.count; ++i)
-	{
-		if (substring_length == 0)
-			return;
-
-		if (string_contains(to_trim, self[i]) == false)
-			break;
-
-		++substring_start;
-		--substring_length;
-	}
-
-	for (U64 i = self.count - 1; i > 0; --i)
-	{
-		if (substring_length == 0)
-			return;
-		if (string_contains(to_trim, self[i]) == false)
-			break;
-		--substring_length;
-	}
-
-	auto temp = string_from(self.data + substring_start, self.data + substring_start + substring_length, self.allocator);
-	string_deinit(self);
-	self = temp;
-}
-
-inline static void
-string_trim(String &self, const char *to_trim)
-{
-	string_trim(self, string_literal(to_trim));
-}
-
-inline static void
 string_trim_left(String &self, const String &to_trim)
 {
-	U64 substring_start  = 0;
-	U64 substring_length = self.count;
-	for (U64 i = 0; i < self.count; ++i)
-	{
-		if (substring_length == 0)
-			return;
+	U64 start = 0;
+	while (start < self.count && string_contains(to_trim, self[start]))
+		++start;
 
-		if (string_contains(to_trim, self[i]) == false)
-			break;
+	if (start == 0)
+		return;
 
-		++substring_start;
-		--substring_length;
-	}
-
-	auto temp = string_from(self.data + substring_start, self.data + substring_start + substring_length, self.allocator);
-	string_deinit(self);
-	self = temp;
+	self.count -= start;
+	::memmove(self.data, self.data + start, self.count + 1);
 }
 
 inline static void
@@ -549,26 +504,27 @@ string_trim_left(String &self, const char *to_trim)
 inline static void
 string_trim_right(String &self, const String &to_trim)
 {
-	U64 substring_start  = 0;
-	U64 substring_length = self.count;
-	for (U64 i = self.count - 1; i > 0; --i)
-	{
-		if (substring_length == 0)
-			return;
-		if (string_contains(to_trim, self[i]) == false)
-			break;
-		--substring_length;
-	}
-
-	auto temp = string_from(self.data + substring_start, self.data + substring_start + substring_length, self.allocator);
-	string_deinit(self);
-	self = temp;
+	while (self.count && string_contains(to_trim, array_back(self)))
+		string_remove_last(self);
 }
 
 inline static void
 string_trim_right(String &self, const char *to_trim)
 {
 	string_trim_right(self, string_literal(to_trim));
+}
+
+inline static void
+string_trim(String &self, const String &to_trim)
+{
+	string_trim_right(self, to_trim);
+	string_trim_left(self, to_trim);
+}
+
+inline static void
+string_trim(String &self, const char *to_trim)
+{
+	string_trim(self, string_literal(to_trim));
 }
 
 inline static void
