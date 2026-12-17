@@ -2368,7 +2368,7 @@ _platform_ios_file_descriptor_read(I32 fd, void *data, U64 size)
 	U64 bytes_read = 0;
 	while (bytes_read < size)
 	{
-		U64 bytes_to_read = u64_min(size - bytes_read, (U64)SSIZE_MAX);
+		U64 bytes_to_read = u64_min(size - bytes_read, (U64)INT_MAX);
 		I64 result = ::read(fd, cursor + bytes_read, (size_t)bytes_to_read);
 		if (result == 0)
 			break;
@@ -3064,20 +3064,24 @@ platform_set_current_directory()
 String
 platform_path_read_file(const String &path, memory::Allocator *allocator)
 {
-	String content = string_init(allocator);
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
-		return content;
+		return string_init(allocator);
 	DEFER(platform_file_close(file));
 
 	U64 file_size = platform_file_size(file);
-	if (file_size == U64_MAX || file_size == 0)
-		return content;
+	if (file_size == U64_MAX)
+		return string_init(allocator);
 
-	string_resize(content, file_size);
-	U64 bytes_read = platform_file_read(file, content.data, content.count);
-	if (bytes_read != content.count)
-		string_resize(content, bytes_read);
+	String content = string_with_capacity(file_size + 1, allocator);
+	content.count = platform_file_read(file, content.data, file_size);
+	if (content.count != file_size)
+	{
+		string_deinit(content);
+		return string_init(allocator);
+	}
+
+	content.data[content.count] = '\0';
 	return content;
 }
 
@@ -3622,12 +3626,17 @@ _platform_ios_document_move(const String &path, const String &directory, memory:
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
 	if (!_platform_ios_path_name_is_valid(name))
 		return string_init(allocator);
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
+	{
+		if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
+			return string_init(allocator);
+
 		return _platform_ios_document_create(directory, name, false, allocator);
+	}
 	if (!platform_path_is_directory(directory))
 		return string_init(allocator);
 
@@ -3635,10 +3644,14 @@ platform_path_create_file(const String &directory, const String &name, memory::A
 	if (string_is_empty(result))
 		return result;
 
+	mode_t mode = S_IRUSR | S_IWUSR;
+	if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
+		mode |= S_IXUSR;
+
 	I32 file = -1;
 	do
 	{
-		file = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR);
+		file = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, mode);
 	}
 	while (file == -1 && errno == EINTR);
 	if (file == -1)

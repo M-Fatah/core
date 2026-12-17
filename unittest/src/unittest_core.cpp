@@ -8,6 +8,7 @@
 #include <core/log.h>
 #include <core/result.h>
 #include <core/scheduler.h>
+#include <core/sort.h>
 #include <core/validate.h>
 #include <core/memory/allocator.h>
 #include <core/memory/heap_allocator.h>
@@ -104,6 +105,55 @@ TESTER_TEST("[CORE]: Pointer Hash")
 
 	*pointer = 3;
 	TESTER_CHECK(hash(pointer) == result);
+}
+
+TESTER_TEST("[CORE]: SHA-256")
+{
+	constexpr auto matches = [](View<const U8> bytes, const char (&expected)[33]) {
+		Sha256 digest = hash_sha256(bytes);
+		return ::memcmp(digest.bytes, expected, sizeof(digest.bytes)) == 0;
+	};
+
+	TESTER_CHECK(matches({},
+		"\xE3\xB0\xC4\x42\x98\xFC\x1C\x14\x9A\xFB\xF4\xC8\x99\x6F\xB9\x24"
+		"\x27\xAE\x41\xE4\x64\x9B\x93\x4C\xA4\x95\x99\x1B\x78\x52\xB8\x55"));
+
+	const U8 abc[] = {'a', 'b', 'c'};
+	TESTER_CHECK(matches(view_from(abc),
+		"\xBA\x78\x16\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE\x22\x23"
+		"\xB0\x03\x61\xA3\x96\x17\x7A\x9C\xB4\x10\xFF\x61\xF2\x00\x15\xAD"));
+
+	//
+	// At 56 bytes the length no longer fits in the first block.
+	//
+	const U8 message[] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+	TESTER_CHECK(matches(view_from(message, sizeof(message) - 1),
+		"\x24\x8D\x6A\x61\xD2\x06\x38\xB8\xE5\xC0\x26\x93\x0C\x3E\x60\x39"
+		"\xA3\x3C\xE4\x59\x64\xFF\x21\x67\xF6\xEC\xED\xD4\x19\xDB\x06\xC1"));
+
+	U8 block[64];
+	for (U32 i = 0; i < count_of(block); ++i)
+		block[i] = (U8)i;
+
+	TESTER_CHECK(matches(view_from(block),
+		"\xFD\xEA\xB9\xAC\xF3\x71\x03\x62\xBD\x26\x58\xCD\xC9\xA2\x9E\x8F"
+		"\x9C\x75\x7F\xCF\x98\x11\x60\x3A\x8C\x44\x7C\xD1\xD9\x15\x11\x08"));
+}
+
+TESTER_TEST("[CORE]: Sort")
+{
+	sort(View<I32>{});
+
+	I32 values[] = {99, 5, -1, 3, 5, 0, 8, 77};
+	sort(view_from(values + 1, 6));
+	TESTER_CHECK(values[0] == 99 && values[7] == 77);
+	TESTER_CHECK(values[1] == -1 && values[2] == 0 && values[3] == 3);
+	TESTER_CHECK(values[4] == 5 && values[5] == 5 && values[6] == 8);
+
+	Stack_Array<U64, 5> numbers{{1, 7, 3, 7, 2}};
+	sort(view_from(numbers), [](U64 a, U64 b) { return a > b; });
+	TESTER_CHECK(numbers[0] == 7 && numbers[1] == 7 && numbers[2] == 3);
+	TESTER_CHECK(numbers[3] == 2 && numbers[4] == 1);
 }
 
 TESTER_TEST("[CORE]: Command Line")

@@ -21,6 +21,12 @@ enum Platform_File_Mode
 	PLATFORM_FILE_MODE_APPEND,
 };
 
+enum Platform_File_Permission
+{
+	PLATFORM_FILE_PERMISSION_DEFAULT,
+	PLATFORM_FILE_PERMISSION_EXECUTE,
+};
+
 enum Platform_File_Seek_Origin
 {
 	PLATFORM_FILE_SEEK_ORIGIN_BEGIN,
@@ -399,7 +405,31 @@ platform_path_list_files_recursive(const char *directory, const char *extension_
 }
 
 CORE_API String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_create_file(const String &directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(directory, string_literal(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const char *directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(string_literal(directory), name, permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const char *directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(string_literal(directory), string_literal(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(directory, name, PLATFORM_FILE_PERMISSION_DEFAULT, allocator);
+}
 
 inline static String
 platform_path_create_file(const String &directory, const char *name, memory::Allocator *allocator = memory::heap_allocator())

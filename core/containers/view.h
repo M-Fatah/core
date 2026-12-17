@@ -1,7 +1,6 @@
 #pragma once
 
 #include "core/defines.h"
-#include "core/hash.h"
 #include "core/validate.h"
 #include "core/containers/array.h"
 #include "core/containers/stack_array.h"
@@ -281,10 +280,4 @@ inline static const T *
 end(const View<T> &self)
 {
 	return self.data + self.count;
-}
-
-inline static U64
-hash(const String_View &self)
-{
-	return hash_fnv_x32(self.data, self.count);
 }

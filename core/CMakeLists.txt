@@ -13,6 +13,7 @@ set(HEADER_FILES
     reflect.h
     result.h
     scheduler.h
+    sort.h
     source_location.h
     tester.h
     unicode.h
