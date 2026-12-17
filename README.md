@@ -23,6 +23,7 @@ The library favors explicit ownership, visible allocations, plain structs, free 
 | `core/defines.h` | Primitive aliases, utility macros, platform/compiler defines |
 | `core/memory/` | Heap, arena, pool, temp allocator, virtual-memory-backed allocation |
 | `core/containers/` | Array, string, view, ring buffer, hash table, hash set, stack array |
+| `core/sort.h` | In-place sorting of mutable views with an optional predicate |
 | `core/math/` | Scalar helpers, vectors, matrices, quaternion, random, NEON / AVX / scalar paths |
 | `core/formatter.h` | Type-safe formatting with Core strings and math types |
 | `core/print.h`, `core/log.h` | Colored printing and log helpers |
@@ -30,7 +31,7 @@ The library favors explicit ownership, visible allocations, plain structs, free 
 | `core/validate.h` | Debug runtime validation with source locations |
 | `core/tester.h` | Small unit-test framework |
 | `core/result.h` | Result/error-returning pattern |
-| `core/hash.h` | FNV-32 and type-generic hashing |
+| `core/hash.h` | SHA-256, FNV-32 and type-generic hashing |
 | `core/uuid.h` | OS-backed UUID v4 generation, parsing, formatting, and hashing |
 | `core/command_line.h` | Descriptor-driven command-line parser |
 | `core/reflect.h` | Compile-time type reflection helpers |

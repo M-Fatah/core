@@ -704,27 +704,29 @@ platform_path_get_file_name(const String &path, memory::Allocator *allocator)
 String
 platform_path_read_file(const String &path, memory::Allocator *allocator)
 {
-	String content = string_init(allocator);
+	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
+	if (file == PLATFORM_FILE_HANDLE_INVALID)
+		return string_init(allocator);
+	DEFER(platform_file_close(file));
 
-	HANDLE file_handle = ::CreateFileA(path.data, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
-	if (file_handle == INVALID_HANDLE_VALUE)
-		return content;
-	DEFER(validate(::CloseHandle(file_handle), "[PLATFORM][WINDOWS]: Failed to close file handle."));
+	U64 file_size = platform_file_size(file);
+	if (file_size == U64_MAX)
+		return string_init(allocator);
 
-	U64 file_size = platform_path_get_file_size(path);
-	if (file_size == 0)
-		return content;
-
-	string_resize(content, file_size);
-
-	DWORD bytes_read = 0;
-	if (!::ReadFile(file_handle, content.data, (U32)content.count, &bytes_read, 0))
+	String content = string_with_capacity(file_size + 1, allocator);
+	while (content.count < file_size)
 	{
-		string_deinit(content);
-		return content;
-	}
-	validate(content.count == bytes_read);
+		U64 count = platform_file_read(file, content.data + content.count, file_size - content.count);
+		if (count == 0)
+		{
+			string_deinit(content);
+			return string_init(allocator);
+		}
 
+		content.count += count;
+	}
+
+	content.data[content.count] = '\0';
 	return content;
 }
 
@@ -1099,7 +1101,7 @@ platform_path_list_files_recursive(const String &directory, const String &extens
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission, memory::Allocator *allocator)
 {
 	String result = _platform_win32_path_join(directory, name, allocator);
 	if (result.count == 0)

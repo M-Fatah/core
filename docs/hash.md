@@ -2,7 +2,7 @@
 
 **Header:** `core/hash.h`
 
-Generic hashing used by `Hash_Table` and `Hash_Set`.
+Use `hash` for `Hash_Table` and `Hash_Set` keys. Use `hash_sha256` for a SHA-256 digest.
 
 ---
 
@@ -40,6 +40,17 @@ hash_table_insert(table, Vec2{1.f, 2.f}, 42);
 ```
 
 ---
+
+## SHA-256
+
+`hash_sha256(View<const U8> bytes)` returns a `Sha256` by value. Its `bytes` field holds the 32 digest bytes in standard SHA-256 order. It reads the exact byte range, including embedded zeros, and uses no heap storage.
+
+```cpp
+#include <core/hash.h>
+
+const U8 data[] = {'a', 'b', 'c'};
+Sha256 digest = hash_sha256(view_from(data));
+```
 
 ## Raw FNV hash
 

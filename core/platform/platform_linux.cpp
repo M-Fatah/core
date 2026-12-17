@@ -623,28 +623,29 @@ platform_path_get_file_name(const String &path, memory::Allocator *allocator)
 String
 platform_path_read_file(const String &path, memory::Allocator *allocator)
 {
-	String content = string_init(allocator);
+	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
+	if (file == PLATFORM_FILE_HANDLE_INVALID)
+		return string_init(allocator);
+	DEFER(platform_file_close(file));
 
-	I32 file_handle = ::open(path.data, O_RDONLY, S_IRWXU);
-	if (file_handle == -1)
-		return content;
-	DEFER(validate(::close(file_handle) == 0, "[PLATFORM]: Failed to close file handle."));
+	U64 file_size = platform_file_size(file);
+	if (file_size == U64_MAX)
+		return string_init(allocator);
 
-	U64 file_size = platform_path_get_file_size(path);
-	if (file_size == 0)
-		return content;
-
-	string_resize(content, file_size);
-
-	I64 bytes_read = ::read(file_handle, content.data, content.count);
-	if (bytes_read == -1)
+	String content = string_with_capacity(file_size + 1, allocator);
+	while (content.count < file_size)
 	{
-		string_deinit(content);
-		return content;
+		U64 count = platform_file_read(file, content.data + content.count, file_size - content.count);
+		if (count == 0)
+		{
+			string_deinit(content);
+			return string_init(allocator);
+		}
+
+		content.count += count;
 	}
 
-	validate((I64)content.count == bytes_read);
-
+	content.data[content.count] = '\0';
 	return content;
 }
 
@@ -785,13 +786,17 @@ platform_path_list_files_recursive(const String &directory, const String &extens
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
 	String result = _platform_linux_path_join(directory, name, allocator);
 	if (result.count == 0)
 		return result;
 
-	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+	mode_t mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+	if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
+		mode |= S_IXUSR | S_IXGRP | S_IXOTH;
+
+	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, mode);
 	if (file_handle == -1)
 	{
 		string_deinit(result);

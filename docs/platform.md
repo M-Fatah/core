@@ -74,7 +74,7 @@ if (file != PLATFORM_FILE_HANDLE_INVALID)
 U64 bytes_written = platform_path_write_file("copy.bin", block);
 ```
 
-`platform_path_read_file` owns its returned `String` through the requested allocator and preserves binary bytes, including embedded nulls. `platform_path_write_file` creates or truncates its destination. Both `platform_path_write_file` and `platform_file_write` retry short writes and return the total number of bytes written. Compare the result with the requested size to detect an incomplete write. Handle-based reads and writes operate on caller-owned memory. `platform_file_size(handle)` returns the size of an open regular file in bytes, including zero for an empty file. It returns `U64_MAX` for an invalid handle, a non-regular file, or a failed query.
+`platform_path_read_file` owns its returned `String` through the requested allocator and preserves binary bytes, including embedded nulls. For regular files it retries short reads and returns an empty string if it cannot read the full size reported by the open file. `platform_path_write_file` creates or truncates its destination. Both `platform_path_write_file` and `platform_file_write` retry short writes and return the total number of bytes written. Compare the result with the requested size to detect an incomplete write. Handle-based reads and writes operate on caller-owned memory. `platform_file_size(handle)` returns the size of an open regular file in bytes, including zero for an empty file. It returns `U64_MAX` for an invalid handle, a non-regular file, or a failed query.
 
 `platform_path_delete_directory(path, recursive = false)` removes an empty filesystem directory. Pass `true` to remove its contents and then the directory. Recursive deletion removes symbolic links and Windows reparse points without traversing their targets. The caller must own the tree and prevent concurrent changes while it is being removed. The function returns `false` for a missing path or an OS failure; recursive failure may leave a partially removed tree. Paths may be borrowed `String_View` ranges without a terminator. Empty paths and embedded nulls are rejected. This operation accepts native filesystem paths, not iOS document tokens or Android content URIs.
 
@@ -206,6 +206,14 @@ Array<String> pngs = platform_path_list_files_recursive(folder, "png", {}, memor
 `platform_path_list_files_recursive` accepts an optional third argument, `View<const String_View> excluded_directories`, followed by the result allocator. Each name excludes matching child directories and their descendants before traversal, at any depth. The starting directory is always visited. Names match whole directory components, ignoring ASCII case on Windows and matching case on other platforms, including document providers. The borrowed names need not be null-terminated and remain valid for the call. An empty view preserves ordinary recursive listing.
 
 `platform_path_create_file` and `platform_path_create_directory` create a child inside the supplied directory. `platform_path_rename` keeps the item in its current directory and changes only its name. `platform_path_move` moves the item into the supplied destination directory and keeps the current name. File copy replaces an existing destination; file deletion does not delete directories.
+
+Ordinary files use `PLATFORM_FILE_PERMISSION_DEFAULT`. Pass `PLATFORM_FILE_PERMISSION_EXECUTE` before the allocator to request execute permission when creating a new file.
+
+```cpp
+String file = platform_path_create_file(directory, "tool", PLATFORM_FILE_PERMISSION_EXECUTE, memory::temp_allocator());
+```
+
+On Linux, macOS and Android, Core requests `0666` for ordinary files and `0777` for executable files. On iOS, Core requests owner-only `0600` or `0700`. The filesystem applies the creation mask and access rules. On Windows, both calls inherit the directory's normal access controls. Android content URIs and iOS document tokens do not support executable creation. The call returns an empty string for those requests.
 
 `platform_path_replace_file(source, destination)` moves a file to a new or existing path on the same filesystem in a single rename. A failed rename leaves the previous destination intact. Both arguments must be filesystem paths. Android content URIs and iOS document tokens are unsupported.
 

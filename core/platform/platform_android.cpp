@@ -2329,12 +2329,15 @@ inline static String
 _platform_android_file_read_handle(Platform_File_Handle handle, U64 size, memory::Allocator *allocator)
 {
 	String content = string_init(allocator);
-	if (size > 0)
+	if (size != U64_MAX && size > 0)
 	{
 		string_resize(content, size);
-		U64 bytes_read = platform_file_read(handle, content.data, content.count);
-		if (bytes_read != content.count)
-			string_resize(content, bytes_read);
+		if (platform_file_read(handle, content.data, size) != size)
+		{
+			string_deinit(content);
+			return string_init(allocator);
+		}
+
 		return content;
 	}
 
@@ -2735,7 +2738,8 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 		return string_init(allocator);
 	DEFER(platform_file_close(file));
 
-	return _platform_android_file_read_handle(file, platform_path_get_file_size(path), allocator);
+	U64 file_size = _platform_android_is_content_uri(path.data) ? platform_path_get_file_size(path) : platform_file_size(file);
+	return _platform_android_file_read_handle(file, file_size, allocator);
 }
 
 U64
@@ -2860,10 +2864,13 @@ platform_path_list_files_recursive(const String &directory, const String &extens
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
 	if (_platform_android_is_content_uri(directory.data))
 	{
+		if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
+			return string_init(allocator);
+
 		Platform_Window_Context *context = _platform_android_context_get();
 		return _platform_android_content_call_uri_string_method(directory.data, name, &context->content_create_file_method, allocator);
 	}
@@ -2872,7 +2879,11 @@ platform_path_create_file(const String &directory, const String &name, memory::A
 	if (result.count == 0)
 		return result;
 
-	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+	mode_t mode = S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+	if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
+		mode |= S_IXUSR | S_IXGRP | S_IXOTH;
+
+	I32 file_handle = ::open(result.data, O_WRONLY | O_CREAT | O_EXCL, mode);
 	if (file_handle == -1)
 	{
 		string_deinit(result);

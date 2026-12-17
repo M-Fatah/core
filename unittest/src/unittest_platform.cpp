@@ -546,6 +546,20 @@ TESTER_TEST("[PLATFORM] directory deletion")
 		TESTER_CHECK((info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0);
 	#endif
 
+	//
+	// Writing and renaming a new file must preserve the permissions
+	// requested when it was created.
+	//
+	String executable = platform_path_create_file(child, "program", PLATFORM_FILE_PERMISSION_EXECUTE, memory::temp_allocator());
+	TESTER_CHECK(executable.count != 0);
+	constexpr char CONTENT[] = "data";
+	TESTER_CHECK(platform_path_write_file(executable, CONTENT) == sizeof(CONTENT) - 1);
+	TESTER_CHECK(platform_path_replace_file(executable, file));
+	#if !PLATFORM_WINDOWS
+		TESTER_CHECK(::stat(file.data, &info) == 0);
+		TESTER_CHECK((info.st_mode & S_IXUSR) != 0);
+	#endif
+
 	// A path view need not include the string's terminator.
 	String suffix = format("{}ignored", nested, memory::temp_allocator());
 	TESTER_CHECK(platform_path_delete_directory(String_View{suffix.data, nested.count}, true));
