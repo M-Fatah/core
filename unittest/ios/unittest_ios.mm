@@ -62,8 +62,8 @@ _core_ios_wait_for_orientation(XCTestCase *test, UIView *view, bool landscape)
 @interface Platform_IOS_Document_Token : NSObject
 + (String)encodeBookmarkData:(NSData *)bookmark_data allocator:(memory::Allocator *)allocator;
 + (String)encodeURL:(NSURL *)url allocator:(memory::Allocator *)allocator;
-+ (NSData *)copyBookmarkDataFromToken:(const String &)token;
-+ (NSURL *)copyURLFromToken:(const String &)token;
++ (NSData *)copyBookmarkDataFromToken:(String_View)token;
++ (NSURL *)copyURLFromToken:(String_View)token;
 @end
 
 @interface Platform_IOS_File_Dialog_Controller : UIDocumentPickerViewController
@@ -134,7 +134,7 @@ testDocumentTokenEncoding
 	String token = [Platform_IOS_Document_Token encodeBookmarkData:bookmark_data allocator:memory::heap_allocator()];
 	XCTAssertTrue(token == "core-document://v1/-_8AAQI");
 
-	NSData *decoded_data = [Platform_IOS_Document_Token copyBookmarkDataFromToken:token];
+	NSData *decoded_data = [Platform_IOS_Document_Token copyBookmarkDataFromToken:view_from(token)];
 	XCTAssertNotNil(decoded_data);
 	XCTAssertEqual([decoded_data length], sizeof(bookmark_bytes));
 	if (decoded_data != nil && [decoded_data length] == sizeof(bookmark_bytes))
@@ -144,7 +144,7 @@ testDocumentTokenEncoding
 			XCTAssertEqual(decoded_bytes[i], bookmark_bytes[i]);
 	}
 	[decoded_data release];
-	NSURL *invalid_bookmark_url = [Platform_IOS_Document_Token copyURLFromToken:token];
+	NSURL *invalid_bookmark_url = [Platform_IOS_Document_Token copyURLFromToken:view_from(token)];
 	XCTAssertNil(invalid_bookmark_url);
 	[invalid_bookmark_url release];
 
@@ -158,7 +158,7 @@ testDocumentTokenEncoding
 	};
 	for (U64 i = 0; i < count_of(invalid_tokens); ++i)
 	{
-		NSData *invalid_data = [Platform_IOS_Document_Token copyBookmarkDataFromToken:string_literal(invalid_tokens[i])];
+		NSData *invalid_data = [Platform_IOS_Document_Token copyBookmarkDataFromToken:view_from(invalid_tokens[i])];
 		XCTAssertNil(invalid_data);
 		[invalid_data release];
 	}
@@ -173,7 +173,7 @@ testDocumentTokenEncoding
 	if (file_bookmark != nil)
 	{
 		String file_token = [Platform_IOS_Document_Token encodeBookmarkData:file_bookmark allocator:memory::heap_allocator()];
-		NSURL *resolved_url = [Platform_IOS_Document_Token copyURLFromToken:file_token];
+		NSURL *resolved_url = [Platform_IOS_Document_Token copyURLFromToken:view_from(file_token)];
 		XCTAssertNotNil(resolved_url);
 		XCTAssertEqualObjects([resolved_url URLByStandardizingPath], [bookmark_url URLByStandardizingPath]);
 		[resolved_url release];
@@ -181,7 +181,7 @@ testDocumentTokenEncoding
 	}
 	String url_token = [Platform_IOS_Document_Token encodeURL:bookmark_url allocator:memory::heap_allocator()];
 	XCTAssertFalse(string_is_empty(url_token));
-	NSURL *url_token_url = [Platform_IOS_Document_Token copyURLFromToken:url_token];
+	NSURL *url_token_url = [Platform_IOS_Document_Token copyURLFromToken:view_from(url_token)];
 	XCTAssertNotNil(url_token_url);
 	XCTAssertEqualObjects([url_token_url URLByStandardizingPath], [bookmark_url URLByStandardizingPath]);
 	[url_token_url release];

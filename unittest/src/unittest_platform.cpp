@@ -524,21 +524,37 @@ TESTER_TEST("[PLATFORM] directory deletion")
 	DEFER(platform_path_delete_directory(directory, true));
 
 	String empty = platform_path_create_directory(directory, "empty", memory::temp_allocator());
-	TESTER_CHECK(empty.count != 0);
-	TESTER_CHECK(platform_path_delete_directory(empty.data));
+	TESTER_CHECK(empty.count > 0);
+
+	String trailing = format("{}//\n", empty, memory::temp_allocator());
+	String renamed = platform_path_rename(view_from(trailing.data, trailing.count - 1), view_from("renamed"), memory::temp_allocator());
+	TESTER_CHECK(renamed == format("{}/renamed", directory, memory::temp_allocator()));
+	TESTER_CHECK(platform_path_is_directory(renamed));
 	TESTER_CHECK(!platform_path_is_valid(empty));
 	TESTER_CHECK(!platform_path_delete_directory(empty));
 	TESTER_CHECK(!platform_path_delete_directory(empty, true));
 	TESTER_CHECK(!platform_path_delete_directory(String_View{}));
 
 	String nested = platform_path_create_directory(directory, "nested", memory::temp_allocator());
-	TESTER_CHECK(nested.count != 0);
+	TESTER_CHECK(nested.count > 0);
+
+	String moved = platform_path_move(format("{}/renamed/", directory, memory::temp_allocator()), nested, memory::temp_allocator());
+	TESTER_CHECK(moved == format("{}/renamed", nested, memory::temp_allocator()));
+	TESTER_CHECK(!platform_path_is_valid(renamed));
+	TESTER_CHECK(platform_path_delete_directory(moved.data));
+
 	String child = platform_path_create_directory(nested, "child", memory::temp_allocator());
 	TESTER_CHECK(child.count != 0);
 	String file = platform_path_create_file(child, "data.bin", memory::temp_allocator());
 	TESTER_CHECK(file.count != 0);
 	TESTER_CHECK(!platform_path_delete_directory(file, true));
 	TESTER_CHECK(!platform_path_delete_directory(nested));
+
+	TESTER_CHECK(platform_path_rename(format("{}/", file, memory::temp_allocator()), "other", memory::temp_allocator()).count == 0);
+
+	// A failed move must leave the existing destination alone.
+	String missing = format("{}/data.bin\n", nested, memory::temp_allocator());
+	TESTER_CHECK(platform_path_move(view_from(missing.data, missing.count - 1), view_from(child), memory::temp_allocator()).count == 0);
 	TESTER_CHECK(platform_path_is_file(file));
 	#if !PLATFORM_WINDOWS
 		struct stat info = {};
@@ -554,7 +570,20 @@ TESTER_TEST("[PLATFORM] directory deletion")
 	TESTER_CHECK(executable.count != 0);
 	constexpr char CONTENT[] = "data";
 	TESTER_CHECK(platform_path_write_file(executable, CONTENT) == sizeof(CONTENT) - 1);
-	TESTER_CHECK(platform_path_replace_file(executable, file));
+
+	String path = format("{}/program.tmp\n", child, memory::temp_allocator());
+	String_View name = view_from(path.data + child.count + 1, path.data + path.count - 1);
+	String staged = platform_path_rename(view_from(path.data, executable.count), name, memory::temp_allocator());
+	TESTER_CHECK(staged == format("{}.tmp", executable, memory::temp_allocator()));
+
+	String_View extension = view_from("tmp,bin", 3);
+	Array<String> files = platform_path_list_files(view_from(path.data, child.count), extension, memory::temp_allocator());
+	TESTER_CHECK(files.count == 1 && files[0] == "program.tmp");
+
+	Array<String> recursive_files = platform_path_list_files_recursive(view_from(path.data, nested.count), extension, {}, memory::temp_allocator());
+	TESTER_CHECK(recursive_files.count == 1 && recursive_files[0] == staged);
+
+	TESTER_CHECK(platform_path_replace_file(staged, file));
 	#if !PLATFORM_WINDOWS
 		TESTER_CHECK(::stat(file.data, &info) == 0);
 		TESTER_CHECK((info.st_mode & S_IXUSR) != 0);
@@ -562,7 +591,7 @@ TESTER_TEST("[PLATFORM] directory deletion")
 
 	// A path view need not include the string's terminator.
 	String suffix = format("{}ignored", nested, memory::temp_allocator());
-	TESTER_CHECK(platform_path_delete_directory(String_View{suffix.data, nested.count}, true));
+	TESTER_CHECK(platform_path_delete_directory(view_from(suffix.data, nested.count), true));
 	TESTER_CHECK(!platform_path_is_valid(nested));
 	TESTER_CHECK(!platform_path_is_valid(file));
 
@@ -611,11 +640,18 @@ TESTER_TEST("[PLATFORM] file")
 		TESTER_CHECK(platform_path_delete_file(missing_filepath));
 	TESTER_CHECK(!platform_path_is_valid(missing_filepath));
 
+	// Both paths end at a line break in the same buffer.
+	String paths = format("{}\n{}\n", filepath, copy_filepath, memory::temp_allocator());
+	String_View source = view_from(paths.data, filepath.count);
+	String_View destination = view_from(paths.data + filepath.count + 1, copy_filepath.count);
+
 	platform_path_delete_file(filepath);
-	U64 written_size = platform_path_write_file(filepath.data, write_mem);
+	U64 written_size = platform_path_write_file(source, write_mem);
 	TESTER_CHECK(written_size == write_mem.size);
 	TESTER_CHECK(platform_path_is_valid(filepath));
-	TESTER_CHECK(platform_path_is_file(filepath));
+	TESTER_CHECK(platform_path_is_file(source));
+	TESTER_CHECK(platform_path_get_file_name(source, memory::temp_allocator()) == "test.platform");
+	TESTER_CHECK(platform_path_get_absolute(source, memory::temp_allocator()) == platform_path_get_absolute(filepath, memory::temp_allocator()));
 	#if !PLATFORM_WINDOWS
 		struct stat info = {};
 		TESTER_CHECK(::stat(filepath.data, &info) == 0);
@@ -625,7 +661,7 @@ TESTER_TEST("[PLATFORM] file")
 	U64 file_size = platform_path_get_file_size(filepath);
 	TESTER_CHECK(file_size == write_mem.size);
 
-	String read_content = platform_path_read_file(filepath.data);
+	String read_content = platform_path_read_file(source);
 	DEFER(string_deinit(read_content));
 	TESTER_CHECK(read_content.allocator == memory::heap_allocator());
 	TESTER_CHECK(read_content.count == written_size);
@@ -636,7 +672,7 @@ TESTER_TEST("[PLATFORM] file")
 	Memory_Block copy_padding_mem = {copy_padding, sizeof(copy_padding)};
 	TESTER_CHECK(platform_path_write_file(copy_filepath, copy_padding_mem) == copy_padding_mem.size);
 
-	bool copy_result = platform_path_copy_file(filepath, copy_filepath);
+	bool copy_result = platform_path_copy_file(source, destination);
 	TESTER_CHECK(copy_result == true);
 
 	String copy_content = platform_path_read_file(copy_filepath.data, memory::temp_allocator());
@@ -644,6 +680,9 @@ TESTER_TEST("[PLATFORM] file")
 	TESTER_CHECK(copy_content.allocator == memory::temp_allocator());
 	TESTER_CHECK(copy_content.count == written_size);
 	TESTER_CHECK(_platform_test_bytes_equal(copy_content.data, (const char *)write_data, written_size));
+
+	paths[filepath.count] = '\0';
+	TESTER_CHECK(!platform_path_is_file(view_from(paths)));
 
 	constexpr char TRUNCATED_CONTENT[] = "short";
 	U64 truncated_size = platform_path_write_file(copy_filepath.data, TRUNCATED_CONTENT);
@@ -728,7 +767,8 @@ TESTER_TEST("[PLATFORM] file handle")
 		TESTER_CHECK((info.st_mode & (S_IXUSR | S_IXGRP | S_IXOTH)) == 0);
 	#endif
 
-	file = platform_file_open(filepath, PLATFORM_FILE_MODE_READ);
+	String suffix = format("{}ignored", filepath, memory::temp_allocator());
+	file = platform_file_open(view_from(suffix.data, filepath.count), PLATFORM_FILE_MODE_READ);
 	TESTER_CHECK(file != PLATFORM_FILE_HANDLE_INVALID);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
 		return;

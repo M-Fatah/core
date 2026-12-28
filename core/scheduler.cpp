@@ -4,6 +4,7 @@
 #include "core/memory/allocator.h"
 #include "core/memory/arena_allocator.h"
 #include "core/math/u32.h"
+#include "core/math/u64.h"
 #include "core/containers/array.h"
 #include "core/containers/ring_buffer.h"
 #include "core/platform/platform.h"
@@ -75,10 +76,10 @@ _scheduler_try_run_next_task_from_locked_worker_queues(Scheduler *self, Schedule
 	else
 	{
 		Scheduler_Worker *source_worker = nullptr;
-		for (U32 i = 0; i < self->worker_count; ++i)
+		for (U64 i = 1; i < self->workers.count; ++i)
 		{
-			Scheduler_Worker *other_worker = &self->workers[(worker->index + i) % self->worker_count];
-			if (other_worker == worker || ring_buffer_is_empty(other_worker->tasks))
+			Scheduler_Worker *other_worker = &self->workers[(worker->index + i) % self->workers.count];
+			if (ring_buffer_is_empty(other_worker->tasks))
 				continue;
 
 			source_worker = other_worker;
@@ -385,23 +386,15 @@ scheduler_parallel_for(Scheduler *self, Scheduler_Parallel_For_Desc desc)
 		U32 end;
 	};
 
-	constexpr auto task_function = [](void *data) {
-		Scheduler_Parallel_For_Task_Context *context = (Scheduler_Parallel_For_Task_Context *)data;
-		context->function(context->begin, context->end, context->data);
-	};
-
-	constexpr auto auto_chunk_size = [](Scheduler *self, U32 count) -> U32 {
-		U64 target_chunk_count = self->worker_count * 4;
-		if (target_chunk_count > count)
-			target_chunk_count = count;
-		return (U32)(((U64)count + target_chunk_count - 1) / target_chunk_count);
-	};
-
-	if (desc.chunk_size == 0)
-		desc.chunk_size = auto_chunk_size(self, desc.count);
-
 	memory::Arena_Allocator_Mark temp_allocator_mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(temp_allocator_mark));
+
+	if (desc.chunk_size == 0)
+	{
+		constexpr U64 CHUNKS_PER_WORKER = 4;
+		U64 target_chunk_count = u64_min(desc.count, self->worker_count * CHUNKS_PER_WORKER);
+		desc.chunk_size = (U32)(((U64)desc.count + target_chunk_count - 1) / target_chunk_count);
+	}
 
 	U32 chunk_count = (U32)(((U64)desc.count + desc.chunk_size - 1) / desc.chunk_size);
 	Array<Scheduler_Parallel_For_Task_Context> contexts = array_init_with_count<Scheduler_Parallel_For_Task_Context>(chunk_count, memory::temp_allocator());
@@ -419,13 +412,51 @@ scheduler_parallel_for(Scheduler *self, Scheduler_Parallel_For_Desc desc)
 			.end = begin + range_count
 		};
 		tasks[i] = Scheduler_Task {
-			.function = task_function,
+			.function = +[](void *data) {
+				Scheduler_Parallel_For_Task_Context *context = (Scheduler_Parallel_For_Task_Context *)data;
+				context->function(context->begin, context->end, context->data);
+			},
 			.data = &contexts[i]
 		};
 	}
 
 	Scheduler_Group *group = scheduler_group_init(self);
 	DEFER(scheduler_group_deinit(self, group));
-	scheduler_submit(self, view_from(tasks), group);
-	scheduler_wait_group(self, group);
+
+	if (scheduler_get_current_worker_index(self) == U32_MAX)
+	{
+		scheduler_submit(self, view_from(tasks), group);
+		scheduler_wait_group(self, group);
+		return;
+	}
+	else
+	{
+		platform_mutex_lock(self->mutex);
+		DEFER(platform_mutex_unlock(self->mutex));
+
+		//
+		// Keep nested chunks ahead of unrelated work. Running another task
+		// here could re-enter the caller or wait on a lock it holds.
+		//
+		Ring_Buffer<Scheduler_Queued_Task> &queue = scheduler_current_worker->tasks;
+		ring_buffer_reserve(queue, chunk_count);
+		for (U32 i = chunk_count; i > 0; --i)
+		{
+			ring_buffer_push_front(queue, Scheduler_Queued_Task {
+				.task = tasks[i - 1],
+				.group = group
+			});
+		}
+
+		group->pending_task_count = chunk_count;
+		self->queued_task_count += chunk_count;
+		platform_condition_variable_broadcast(self->work_condition_variable);
+		platform_condition_variable_broadcast(self->group_condition_variable);
+
+		while (!ring_buffer_is_empty(queue) && ring_buffer_front(queue).group == group)
+			_scheduler_try_run_next_task_from_locked_worker_queues(self, scheduler_current_worker);
+
+		while (group->pending_task_count != 0)
+			platform_condition_variable_wait(self->group_condition_variable, self->mutex);
+	}
 }

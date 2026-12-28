@@ -157,13 +157,13 @@ _platform_copy_string(char *dst, U64 dst_size, const char *src)
 }
 
 inline static bool
-_platform_android_is_content_uri(const char *path)
+_platform_android_is_content_uri(String_View path)
 {
-	return path != nullptr && ::strncmp(path, "content://", 10) == 0;
+	return string_starts_with(path, "content://");
 }
 
 inline static bool
-_platform_extension_matches(const String &file_name, const String &extension_filter)
+_platform_extension_matches(String_View file_name, String_View extension_filter)
 {
 	if (extension_filter.count == 0)
 		return true;
@@ -172,17 +172,7 @@ _platform_extension_matches(const String &file_name, const String &extension_fil
 	if (extension_position == U64(-1))
 		return false;
 
-	U64 extension_count = file_name.count - extension_position - 1;
-	if (extension_count != extension_filter.count)
-		return false;
-
-	for (U64 i = 0; i < extension_count; ++i)
-	{
-		if (file_name.data[extension_position + 1 + i] != extension_filter.data[i])
-			return false;
-	}
-
-	return true;
+	return view_from(file_name.data + extension_position + 1, file_name.count - extension_position - 1) == extension_filter;
 }
 
 inline static Platform_File_Handle
@@ -1890,7 +1880,7 @@ _platform_android_content_display_name(const char *uri, memory::Allocator *alloc
 }
 
 inline static Array<String>
-_platform_android_content_list_files_with_method(const char *uri, const String &extension_filter, jmethodID *method, memory::Allocator *allocator)
+_platform_android_content_list_files(const char *uri, String_View extension_filter, memory::Allocator *allocator)
 {
 	Array<String> files = array_init<String>(allocator);
 	Platform_Window_Context *context = _platform_android_context_get();
@@ -1900,7 +1890,7 @@ _platform_android_content_list_files_with_method(const char *uri, const String &
 		return files;
 
 	jmethodID method_ref = nullptr;
-	jobject activity_object = _platform_android_activity_ref_get(context, env, method, &method_ref);
+	jobject activity_object = _platform_android_activity_ref_get(context, env, &context->content_list_files_method, &method_ref);
 	if (activity_object == nullptr)
 	{
 		_platform_android_jni_detach(context, needs_detach);
@@ -1908,7 +1898,7 @@ _platform_android_content_list_files_with_method(const char *uri, const String &
 	}
 
 	jstring uri_string = env->NewStringUTF(uri);
-	jstring extension_string = env->NewStringUTF(extension_filter.data ? extension_filter.data : "");
+	jstring extension_string = env->NewStringUTF(string_from(extension_filter, memory::temp_allocator()).data);
 	if (uri_string == nullptr || extension_string == nullptr)
 	{
 		_platform_android_jni_clear_exception(env);
@@ -1955,14 +1945,7 @@ _platform_android_content_list_files_with_method(const char *uri, const String &
 }
 
 inline static Array<String>
-_platform_android_content_list_files(const char *uri, const String &extension_filter, memory::Allocator *allocator)
-{
-	Platform_Window_Context *context = _platform_android_context_get();
-	return _platform_android_content_list_files_with_method(uri, extension_filter, &context->content_list_files_method, allocator);
-}
-
-inline static Array<String>
-_platform_android_content_list_files_recursive(const char *uri, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+_platform_android_content_list_files_recursive(const char *uri, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
 	Array<String> files = array_init<String>(allocator);
 	Platform_Window_Context *context = _platform_android_context_get();
@@ -1982,7 +1965,7 @@ _platform_android_content_list_files_recursive(const char *uri, const String &ex
 	if (_platform_android_jni_clear_exception(env) || uri_string == nullptr)
 		return files;
 	DEFER(env->DeleteLocalRef(uri_string));
-	jstring extension = env->NewStringUTF(extension_filter.data ? extension_filter.data : "");
+	jstring extension = env->NewStringUTF(string_from(extension_filter, memory::temp_allocator()).data);
 	if (_platform_android_jni_clear_exception(env) || extension == nullptr)
 		return files;
 	DEFER(env->DeleteLocalRef(extension));
@@ -1998,7 +1981,7 @@ _platform_android_content_list_files_recursive(const char *uri, const String &ex
 	{
 		if (excluded_directories[i].count == 0)
 			continue;
-		String name = string_from(excluded_directories[i].data, excluded_directories[i].data + excluded_directories[i].count, memory::temp_allocator());
+		String name = string_from(excluded_directories[i], memory::temp_allocator());
 		jstring directory = env->NewStringUTF(name.data);
 		if (_platform_android_jni_clear_exception(env) || directory == nullptr)
 			return files;
@@ -2032,7 +2015,7 @@ _platform_android_content_list_files_recursive(const char *uri, const String &ex
 }
 
 inline static String
-_platform_android_content_call_uri_string_method(const char *uri, const String &value, jmethodID *method, memory::Allocator *allocator)
+_platform_android_content_call_uri_string_method(const char *uri, String_View value, jmethodID *method, memory::Allocator *allocator)
 {
 	String result = string_init(allocator);
 	Platform_Window_Context *context = _platform_android_context_get();
@@ -2050,7 +2033,7 @@ _platform_android_content_call_uri_string_method(const char *uri, const String &
 	}
 
 	jstring uri_string = env->NewStringUTF(uri);
-	jstring value_string = env->NewStringUTF(value.data ? value.data : "");
+	jstring value_string = env->NewStringUTF(string_from(value, memory::temp_allocator()).data);
 	if (uri_string == nullptr || value_string == nullptr)
 	{
 		_platform_android_jni_clear_exception(env);
@@ -2325,6 +2308,99 @@ _platform_android_directory_dialog_run(Platform_Window_Context *context, memory:
 	return result;
 }
 
+inline static bool
+_platform_android_copy_file_data(I32 source, I32 destination)
+{
+	constexpr U64 BUFFER_SIZE = 8 * 1024;
+	char buffer[BUFFER_SIZE];
+	while (true)
+	{
+		I64 bytes_read = _platform_android_read(source, buffer, sizeof(buffer));
+		if (bytes_read == 0)
+			return true;
+		if (bytes_read < 0)
+			return false;
+
+		if (_platform_android_write(destination, buffer, (U64)bytes_read) != bytes_read)
+			return false;
+	}
+}
+
+inline static String
+_platform_android_path_string(String_View path)
+{
+	// An embedded null would make the OS use only the prefix of the path.
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return {};
+
+	return string_from(path, memory::temp_allocator());
+}
+
+inline static String
+_platform_android_path_join(String_View directory, String_View name, memory::Allocator *allocator)
+{
+	if (directory.count == 0 || name.count == 0)
+		return string_init(allocator);
+
+	String result = string_with_capacity(directory.count + name.count + 2, allocator);
+	string_append(result, directory);
+	if (result[result.count - 1] != '/' && result[result.count - 1] != '\\')
+		string_append(result, '/');
+	string_append(result, name);
+	string_replace(result, '\\', '/');
+	return result;
+}
+
+inline static String
+_platform_android_path_parent(String_View path, memory::Allocator *allocator)
+{
+	String result = string_from(path, allocator);
+	string_replace(result, '\\', '/');
+
+	U64 slash = string_find_last_of(result, '/');
+	if (slash == U64_MAX)
+	{
+		string_clear(result);
+		string_append(result, '.');
+	}
+	else
+	{
+		string_resize(result, u64_max(1, slash));
+	}
+	return result;
+}
+
+inline static void
+_platform_android_path_list_files_recursive(Array<String> &files, const String &directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+{
+	DIR *dir = ::opendir(directory.data);
+	if (!dir)
+		return;
+	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][ANDROID]: Failed to close recursive directory."););
+
+	struct dirent *entry = nullptr;
+	while ((entry = ::readdir(dir)) != nullptr)
+	{
+		const String_View file_name = view_from((const char *)entry->d_name);
+		if (file_name == "." || file_name == "..")
+			continue;
+
+		String child_path = _platform_android_path_join(view_from(directory), file_name, memory::temp_allocator());
+		if (platform_path_is_directory(child_path))
+		{
+			bool excluded = false;
+			for (String_View name : excluded_directories)
+				excluded |= file_name == name;
+			if (!excluded)
+				_platform_android_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
+			continue;
+		}
+
+		if (_platform_extension_matches(file_name, extension_filter))
+			array_push(files, string_copy(child_path, allocator));
+	}
+}
+
 inline static String
 _platform_android_file_read_handle(Platform_File_Handle handle, U64 size, memory::Allocator *allocator)
 {
@@ -2406,20 +2482,27 @@ platform_resource_list_files(const String &directory, const String &extension_fi
 	const char *file_name = nullptr;
 	while ((file_name = ::AAssetDir_getNextFileName(asset_dir)) != nullptr)
 	{
-		String file_name_string = string_from(file_name, memory::temp_allocator());
-		if (_platform_extension_matches(file_name_string, extension_filter))
-			array_push(files, string_copy(file_name_string, allocator));
+		String_View name = view_from(file_name);
+		if (_platform_extension_matches(name, view_from(extension_filter)))
+			array_push(files, string_from(name, allocator));
 	}
 
 	return files;
 }
 
 bool
-platform_path_is_valid(const String &path)
+platform_path_is_valid(String_View path)
 {
-	if (_platform_android_is_content_uri(path.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	if (_platform_android_is_content_uri(path))
 	{
-		if (_platform_android_content_is_directory(path.data))
+		if (_platform_android_content_is_directory(path_string.data))
 			return true;
 
 		Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
@@ -2430,31 +2513,45 @@ platform_path_is_valid(const String &path)
 	}
 
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0;
+	return ::stat(path_string.data, &path_stat) == 0;
 }
 
 bool
-platform_path_is_file(const String &path)
+platform_path_is_file(String_View path)
 {
-	if (_platform_android_is_content_uri(path.data))
-		return !_platform_android_content_is_directory(path.data) && platform_path_is_valid(path);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	if (_platform_android_is_content_uri(path))
+		return !_platform_android_content_is_directory(path_string.data) && platform_path_is_valid(path);
 
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
+	return ::stat(path_string.data, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
 }
 
 bool
-platform_path_is_directory(const String &path)
+platform_path_is_directory(String_View path)
 {
-	if (_platform_android_is_content_uri(path.data))
-		return _platform_android_content_is_directory(path.data);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	if (_platform_android_is_content_uri(path))
+		return _platform_android_content_is_directory(path_string.data);
 
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISDIR(path_stat.st_mode);
+	return ::stat(path_string.data, &path_stat) == 0 && S_ISDIR(path_stat.st_mode);
 }
 
 bool
-platform_path_is_absolute(const String &path)
+platform_path_is_absolute(String_View path)
 {
 	return path.count > 0 && path[0] == '/';
 }
@@ -2517,13 +2614,24 @@ platform_path_normalize(String_View path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_absolute(const String &path, memory::Allocator *allocator)
+platform_path_get_absolute(String_View path, memory::Allocator *allocator)
 {
-	if (_platform_android_is_content_uri(path.data))
-		return string_copy(path, allocator);
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	if (_platform_android_is_content_uri(path))
+		return string_from(path, allocator);
 
 	char buffer[PATH_MAX] = {};
-	if (::realpath(path.data, buffer))
+	bool resolved = false;
+	{
+		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+		DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+		String path_string = string_from(path, memory::temp_allocator());
+		resolved = ::realpath(path_string.data, buffer) != nullptr;
+	}
+	if (resolved)
 		return string_from(buffer, allocator);
 
 	String result = path.count > 0 && path[0] == '/' ? string_from("/", allocator) : platform_path_get_current_working_directory(allocator);
@@ -2558,31 +2666,21 @@ platform_path_get_absolute(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_directory(const String &path, memory::Allocator *allocator)
+platform_path_get_directory(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
-		return string_literal("");
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
 
-	if (_platform_android_is_content_uri(path.data))
-		return platform_path_is_directory(path) ? string_copy(path, allocator) : string_init(allocator);
-
-	String path_directory = string_copy(path, allocator);
-	string_replace(path_directory, '\\', '/');
+	if (_platform_android_is_content_uri(path))
+		return platform_path_is_directory(path) ? string_from(path, allocator) : string_init(allocator);
 
 	if (platform_path_is_directory(path))
-		return path_directory;
-
-	U64 path_directory_length = string_find_last_of(path_directory, '/');
-	if (path_directory_length == U64(-1))
 	{
-		string_clear(path_directory);
-		string_append(path_directory, '.');
+		String result = string_from(path, allocator);
+		string_replace(result, '\\', '/');
+		return result;
 	}
-	else
-	{
-		string_resize(path_directory, u64_max(1, path_directory_length));
-	}
-	return path_directory;
+	return _platform_android_path_parent(path, allocator);
 }
 
 String
@@ -2682,9 +2780,16 @@ platform_environment_variable_get(const String &name, memory::Allocator *allocat
 }
 
 void
-platform_path_set_current_working_directory(const String &path)
+platform_path_set_current_working_directory(String_View path)
 {
-	validate(::chdir(path.data) == 0, "[PLATFORM][ANDROID]: Failed to set current working directory.");
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return;
+
+	validate(::chdir(path_string.data) == 0, "[PLATFORM][ANDROID]: Failed to set current working directory.");
 }
 
 String
@@ -2716,13 +2821,17 @@ platform_path_get_current_module_path(memory::Allocator *allocator)
 }
 
 String
-platform_path_get_file_name(const String &path, memory::Allocator *allocator)
+platform_path_get_file_name(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
 		return string_init(allocator);
 
-	if (_platform_android_is_content_uri(path.data))
-		return _platform_android_content_display_name(path.data, allocator);
+	if (_platform_android_is_content_uri(path))
+	{
+		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+		DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+		return _platform_android_content_display_name(string_from(path, memory::temp_allocator()).data, allocator);
+	}
 
 	U64 slash = string_find_last_of(path, '/');
 	U64 backslash = string_find_last_of(path, '\\');
@@ -2731,19 +2840,19 @@ platform_path_get_file_name(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_read_file(const String &path, memory::Allocator *allocator)
+platform_path_read_file(String_View path, memory::Allocator *allocator)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
 		return string_init(allocator);
 	DEFER(platform_file_close(file));
 
-	U64 file_size = _platform_android_is_content_uri(path.data) ? platform_path_get_file_size(path) : platform_file_size(file);
+	U64 file_size = _platform_android_is_content_uri(path) ? platform_path_get_file_size(path) : platform_file_size(file);
 	return _platform_android_file_read_handle(file, file_size, allocator);
 }
 
 U64
-platform_path_write_file(const String &path, Memory_Block block)
+platform_path_write_file(String_View path, Memory_Block block)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_WRITE);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
@@ -2753,50 +2862,21 @@ platform_path_write_file(const String &path, Memory_Block block)
 	return platform_file_write(file, block.data, block.size);
 }
 
-inline static String
-_platform_android_path_join(const String &directory, const String &name, memory::Allocator *allocator)
-{
-	if (directory.count == 0 || name.count == 0)
-		return string_init(allocator);
-
-	String result = string_copy(directory, allocator);
-	string_replace(result, '\\', '/');
-	if (result[result.count - 1] != '/')
-		string_append(result, '/');
-	string_append(result, name);
-	string_replace(result, '\\', '/');
-	return result;
-}
-
-inline static String
-_platform_android_path_parent(const String &path, memory::Allocator *allocator)
-{
-	String result = string_copy(path, allocator);
-	string_replace(result, '\\', '/');
-	U64 slash = string_find_last_of(result, '/');
-	if (slash == U64(-1))
-	{
-		string_clear(result);
-		string_append(result, '.');
-		return result;
-	}
-	string_resize(result, slash);
-	return result;
-}
-
 Array<String>
-platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator)
+platform_path_list_files(String_View directory, String_View extension_filter, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String directory_temp = _platform_android_path_string(directory);
+	if (directory_temp.data == nullptr || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
+	if (_platform_android_is_content_uri(directory))
+		return _platform_android_content_list_files(directory_temp.data, extension_filter, allocator);
+
 	Array<String> files = array_init<String>(allocator);
-
-	if (_platform_android_is_content_uri(directory.data))
-		return _platform_android_content_list_files(directory.data, extension_filter, allocator);
-
-	String directory_temp = string_copy(directory, memory::temp_allocator());
-	string_replace(directory_temp, "\\", "/");
-
-	if (!platform_path_is_directory(directory_temp))
-		return files;
+	string_replace(directory_temp, '\\', '/');
 
 	DIR *dir = ::opendir(directory_temp.data);
 	if (!dir)
@@ -2809,70 +2889,52 @@ platform_path_list_files(const String &directory, const String &extension_filter
 		if (entry->d_type == DT_DIR)
 			continue;
 
-		String file_name = string_from(entry->d_name, memory::temp_allocator());
+		String_View file_name = view_from((const char *)entry->d_name);
 		if (!_platform_extension_matches(file_name, extension_filter))
 			continue;
 
-		array_push(files, string_copy(file_name, allocator));
+		array_push(files, string_from(file_name, allocator));
 	}
 
 	return files;
 }
 
-inline static void
-_platform_android_path_list_files_recursive(Array<String> &files, const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
-{
-	DIR *dir = ::opendir(directory.data);
-	if (!dir)
-		return;
-	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][ANDROID]: Failed to close recursive directory."););
-
-	struct dirent *entry = nullptr;
-	while ((entry = ::readdir(dir)) != nullptr)
-	{
-		const String file_name = string_from(entry->d_name, memory::temp_allocator());
-		if (file_name == "." || file_name == "..")
-			continue;
-
-		String child_path = _platform_android_path_join(directory, file_name, memory::temp_allocator());
-		if (platform_path_is_directory(child_path))
-		{
-			bool excluded = false;
-			for (String_View name : excluded_directories)
-				excluded |= view_from(file_name) == name;
-			if (!excluded)
-				_platform_android_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
-			continue;
-		}
-
-		if (_platform_extension_matches(file_name, extension_filter))
-			array_push(files, string_copy(child_path, allocator));
-	}
-}
-
 Array<String>
-platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+platform_path_list_files_recursive(String_View directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
-	if (_platform_android_is_content_uri(directory.data))
-		return _platform_android_content_list_files_recursive(directory.data, extension_filter, excluded_directories, allocator);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String directory_temp = _platform_android_path_string(directory);
+	if (directory_temp.data == nullptr || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
+	if (_platform_android_is_content_uri(directory))
+		return _platform_android_content_list_files_recursive(directory_temp.data, extension_filter, excluded_directories, allocator);
 
 	Array<String> files = array_init<String>(allocator);
-	String directory_temp = string_copy(directory, memory::temp_allocator());
-	string_replace(directory_temp, "\\", "/");
+	string_replace(directory_temp, '\\', '/');
 	_platform_android_path_list_files_recursive(files, directory_temp, extension_filter, excluded_directories, allocator);
 	return files;
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
+platform_path_create_file(String_View directory, String_View name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
-	if (_platform_android_is_content_uri(directory.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	if (_platform_android_is_content_uri(directory))
 	{
 		if (permission == PLATFORM_FILE_PERMISSION_EXECUTE)
 			return string_init(allocator);
 
 		Platform_Window_Context *context = _platform_android_context_get();
-		return _platform_android_content_call_uri_string_method(directory.data, name, &context->content_create_file_method, allocator);
+		String directory_string = string_from(directory, memory::temp_allocator());
+		return _platform_android_content_call_uri_string_method(directory_string.data, name, &context->content_create_file_method, allocator);
 	}
 
 	String result = _platform_android_path_join(directory, name, allocator);
@@ -2894,12 +2956,19 @@ platform_path_create_file(const String &directory, const String &name, Platform_
 }
 
 String
-platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_directory(String_View directory, String_View name, memory::Allocator *allocator)
 {
-	if (_platform_android_is_content_uri(directory.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	if (_platform_android_is_content_uri(directory))
 	{
 		Platform_Window_Context *context = _platform_android_context_get();
-		return _platform_android_content_call_uri_string_method(directory.data, name, &context->content_create_directory_method, allocator);
+		String directory_string = string_from(directory, memory::temp_allocator());
+		return _platform_android_content_call_uri_string_method(directory_string.data, name, &context->content_create_directory_method, allocator);
 	}
 
 	String result = _platform_android_path_join(directory, name, allocator);
@@ -2920,14 +2989,11 @@ platform_path_delete_directory(String_View path, bool recursive)
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
-	if (path.count == 0)
+	String directory = _platform_android_path_string(path);
+	if (directory.count == 0)
 		return false;
-	for (char c : path)
-		if (c == '\0')
-			return false;
 
-	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
-	if (_platform_android_is_content_uri(directory.data))
+	if (_platform_android_is_content_uri(path))
 		return false;
 	while (directory.count > 1 && directory[directory.count - 1] == '/')
 		string_resize(directory, directory.count - 1);
@@ -2986,20 +3052,30 @@ platform_path_delete_directory(String_View path, bool recursive)
 }
 
 String
-platform_path_rename(const String &path, const String &name, memory::Allocator *allocator)
+platform_path_rename(String_View path, String_View name, memory::Allocator *allocator)
 {
-	if (_platform_android_is_content_uri(path.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	if (_platform_android_is_content_uri(path))
 	{
 		Platform_Window_Context *context = _platform_android_context_get();
-		return _platform_android_content_call_uri_string_method(path.data, name, &context->content_rename_method, allocator);
+		return _platform_android_content_call_uri_string_method(path_string.data, name, &context->content_rename_method, allocator);
 	}
 
+	while (path.count > 1 && path[path.count - 1] == '/')
+		--path.count;
+
 	String directory = _platform_android_path_parent(path, memory::temp_allocator());
-	String result = _platform_android_path_join(directory, name, allocator);
+	String result = _platform_android_path_join(view_from(directory), name, allocator);
 	if (result.count == 0)
 		return result;
 
-	if (::rename(path.data, result.data) != 0)
+	if (::rename(path_string.data, result.data) != 0)
 	{
 		string_deinit(result);
 		return string_init(allocator);
@@ -3008,29 +3084,81 @@ platform_path_rename(const String &path, const String &name, memory::Allocator *
 }
 
 String
-platform_path_move(const String &path, const String &directory, memory::Allocator *allocator)
+platform_path_move(String_View path, String_View directory, memory::Allocator *allocator)
 {
-	bool path_is_content = _platform_android_is_content_uri(path.data);
-	bool directory_is_content = _platform_android_is_content_uri(directory.data);
+	constexpr auto move_file = [](String_View source, String_View directory, const char *destination) -> bool {
+		Platform_File_Handle file = platform_file_open(source, PLATFORM_FILE_MODE_READ);
+		if (file == PLATFORM_FILE_HANDLE_INVALID)
+			return false;
+		DEFER(platform_file_close(file));
+
+		I32 source_file = _platform_file_handle_to_fd(file);
+		struct stat info = {};
+		if (::fstat(source_file, &info) != 0)
+			return false;
+
+		//
+		// Copy beside the destination so a failed write leaves the old file intact.
+		//
+		String temporary = _platform_android_path_join(directory, view_from(".core-move-XXXXXX"), memory::temp_allocator());
+		I32 temporary_file = ::mkstemp(temporary.data);
+		if (temporary_file == -1)
+			return false;
+
+		bool copied = _platform_android_copy_file_data(source_file, temporary_file);
+		if (copied)
+			copied = ::fchmod(temporary_file, info.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) == 0;
+
+		if (::close(temporary_file) != 0 || !copied || ::rename(temporary.data, destination) != 0)
+		{
+			::unlink(temporary.data);
+			return false;
+		}
+		return platform_path_delete_file(source);
+	};
+
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr || string_find_first_of(directory, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	bool path_is_content = _platform_android_is_content_uri(path);
+	bool directory_is_content = _platform_android_is_content_uri(directory);
 	if (path_is_content && directory_is_content)
 	{
 		Platform_Window_Context *context = _platform_android_context_get();
-		return _platform_android_content_call_uri_string_method(path.data, directory, &context->content_move_method, allocator);
+		return _platform_android_content_call_uri_string_method(path_string.data, directory, &context->content_move_method, allocator);
 	}
 
-	String name = platform_path_get_file_name(path, memory::temp_allocator());
-	String result = directory_is_content ? platform_path_create_file(directory, name, allocator) : _platform_android_path_join(directory, name, allocator);
+	String_View name_path = path;
+	while (!path_is_content && name_path.count > 1 && name_path[name_path.count - 1] == '/')
+		--name_path.count;
+
+	String name = platform_path_get_file_name(name_path, memory::temp_allocator());
+	if (directory_is_content)
+	{
+		String result = platform_path_create_file(directory, view_from(name), allocator);
+		if (result.count == 0)
+			return result;
+		if (platform_path_is_file(path) && platform_path_copy_file(path, view_from(result)) && platform_path_delete_file(path))
+			return result;
+
+		platform_path_delete_file(result);
+		string_deinit(result);
+		return string_init(allocator);
+	}
+
+	String result = _platform_android_path_join(directory, view_from(name), allocator);
 	if (result.count == 0)
 		return result;
 
-	if (!path_is_content && !directory_is_content && ::rename(path.data, result.data) == 0)
+	if (!path_is_content && ::rename(path_string.data, result.data) == 0)
+		return result;
+	if ((path_is_content || errno == EXDEV) && platform_path_is_file(path) && move_file(path, directory, result.data))
 		return result;
 
-	if (platform_path_is_file(path) && platform_path_copy_file(path, result) && platform_path_delete_file(path))
-		return result;
-
-	if (platform_path_is_file(result))
-		platform_path_delete_file(result);
 	string_deinit(result);
 	return string_init(allocator);
 }
@@ -3807,24 +3935,38 @@ platform_set_current_directory()
 }
 
 U64
-platform_path_get_file_size(const String &path)
+platform_path_get_file_size(String_View path)
 {
-	if (_platform_android_is_content_uri(path.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return 0;
+
+	if (_platform_android_is_content_uri(path))
 	{
-		I64 size = _platform_android_content_size(path.data);
+		I64 size = _platform_android_content_size(path_string.data);
 		return size > 0 ? (U64)size : 0;
 	}
 
 	struct stat file_stat = {};
-	if (::stat(path.data, &file_stat) == 0)
+	if (::stat(path_string.data, &file_stat) == 0)
 		return file_stat.st_size;
 	return 0;
 }
 
 Platform_File_Handle
-platform_file_open(const String &path, Platform_File_Mode mode)
+platform_file_open(String_View path, Platform_File_Mode mode)
 {
-	if (_platform_android_is_content_uri(path.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return PLATFORM_FILE_HANDLE_INVALID;
+
+	if (_platform_android_is_content_uri(path))
 	{
 		const char *content_mode = "r";
 		switch (mode)
@@ -3835,7 +3977,7 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 			case PLATFORM_FILE_MODE_APPEND:     content_mode = "wa"; break;
 		}
 
-		I32 content_fd = _platform_android_content_open_fd(path.data, content_mode);
+		I32 content_fd = _platform_android_content_open_fd(path_string.data, content_mode);
 		return content_fd == -1 ? PLATFORM_FILE_HANDLE_INVALID : _platform_file_handle_from_fd(content_fd);
 	}
 
@@ -3850,9 +3992,9 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 
 	I32 fd = -1;
 	if (mode == PLATFORM_FILE_MODE_READ)
-		fd = ::open(path.data, flags);
+		fd = ::open(path_string.data, flags);
 	else
-		fd = ::open(path.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+		fd = ::open(path_string.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	return fd == -1 ? PLATFORM_FILE_HANDLE_INVALID : _platform_file_handle_from_fd(fd);
 }
 
@@ -4038,7 +4180,7 @@ platform_stdout_write(const void *data, U64 size, Platform_IO_Cancellation *canc
 }
 
 bool
-platform_path_copy_file(const String &from, const String &to)
+platform_path_copy_file(String_View from, String_View to)
 {
 	Platform_File_Handle src_file = platform_file_open(from, PLATFORM_FILE_MODE_READ);
 	if (src_file == PLATFORM_FILE_HANDLE_INVALID)
@@ -4050,37 +4192,40 @@ platform_path_copy_file(const String &from, const String &to)
 		return false;
 	DEFER(platform_file_close(dst_file));
 
-	char buffer[8192];
-	while (true)
-	{
-		U64 bytes_read = platform_file_read(src_file, buffer, sizeof(buffer));
-		if (bytes_read == 0)
-			break;
-
-		U64 bytes_written = platform_file_write(dst_file, buffer, bytes_read);
-		if (bytes_written != bytes_read)
-			return false;
-	}
-
-	return true;
+	return _platform_android_copy_file_data(_platform_file_handle_to_fd(src_file), _platform_file_handle_to_fd(dst_file));
 }
 
 bool
-platform_path_replace_file(const String &source, const String &destination)
+platform_path_replace_file(String_View source, String_View destination)
 {
-	if (_platform_android_is_content_uri(source.data) || _platform_android_is_content_uri(destination.data))
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String source_string = _platform_android_path_string(source);
+	String destination_string = _platform_android_path_string(destination);
+	if (source_string.data == nullptr || destination_string.data == nullptr)
 		return false;
 
-	return ::rename(source.data, destination.data) == 0;
+	if (_platform_android_is_content_uri(source) || _platform_android_is_content_uri(destination))
+		return false;
+
+	return ::rename(source_string.data, destination_string.data) == 0;
 }
 
 bool
-platform_path_delete_file(const String &path)
+platform_path_delete_file(String_View path)
 {
-	if (_platform_android_is_content_uri(path.data))
-		return _platform_android_content_delete(path.data);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
-	return ::unlink(path.data) == 0;
+	String path_string = _platform_android_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	if (_platform_android_is_content_uri(path))
+		return _platform_android_content_delete(path_string.data);
+
+	return ::unlink(path_string.data) == 0;
 }
 
 String

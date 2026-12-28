@@ -40,12 +40,18 @@ enum Platform_File_Seek_Origin
  * @return an owned handle that must be closed with platform_file_close, or PLATFORM_FILE_HANDLE_INVALID on failure.
  */
 CORE_API Platform_File_Handle
-platform_file_open(const String &path, Platform_File_Mode mode);
+platform_file_open(String_View path, Platform_File_Mode mode);
+
+inline static Platform_File_Handle
+platform_file_open(const String &path, Platform_File_Mode mode)
+{
+	return platform_file_open(view_from(path), mode);
+}
 
 inline static Platform_File_Handle
 platform_file_open(const char *path, Platform_File_Mode mode)
 {
-	return platform_file_open(string_literal(path), mode);
+	return platform_file_open(view_from(path), mode);
 }
 
 CORE_API void
@@ -98,48 +104,78 @@ platform_stdout_write(const void *data, U64 size, Platform_IO_Cancellation *canc
 // Listings and mutations of an opaque directory return opaque child/result tokens, not filesystem paths.
 // Process working-directory APIs continue to require filesystem paths.
 CORE_API bool
-platform_path_is_valid(const String &path);
+platform_path_is_valid(String_View path);
+
+inline static bool
+platform_path_is_valid(const String &path)
+{
+	return platform_path_is_valid(view_from(path));
+}
 
 inline static bool
 platform_path_is_valid(const char *path)
 {
-	return platform_path_is_valid(string_literal(path));
+	return platform_path_is_valid(view_from(path));
 }
 
 CORE_API bool
-platform_path_is_file(const String &path);
+platform_path_is_file(String_View path);
+
+inline static bool
+platform_path_is_file(const String &path)
+{
+	return platform_path_is_file(view_from(path));
+}
 
 inline static bool
 platform_path_is_file(const char *path)
 {
-	return platform_path_is_file(string_literal(path));
+	return platform_path_is_file(view_from(path));
 }
 
 CORE_API bool
-platform_path_is_directory(const String &path);
+platform_path_is_directory(String_View path);
+
+inline static bool
+platform_path_is_directory(const String &path)
+{
+	return platform_path_is_directory(view_from(path));
+}
 
 inline static bool
 platform_path_is_directory(const char *path)
 {
-	return platform_path_is_directory(string_literal(path));
+	return platform_path_is_directory(view_from(path));
 }
 
 CORE_API U64
-platform_path_get_file_size(const String &path);
+platform_path_get_file_size(String_View path);
+
+inline static U64
+platform_path_get_file_size(const String &path)
+{
+	return platform_path_get_file_size(view_from(path));
+}
 
 inline static U64
 platform_path_get_file_size(const char *path)
 {
-	return platform_path_get_file_size(string_literal(path));
+	return platform_path_get_file_size(view_from(path));
 }
 
 CORE_API bool
-platform_path_is_absolute(const String &path);
+platform_path_is_absolute(String_View path);
+
+inline static bool
+platform_path_is_absolute(const String &path)
+{
+	return platform_path_is_absolute(view_from(path));
+}
 
 inline static bool
 platform_path_is_absolute(const char *path)
 {
-	return platform_path_is_absolute(string_literal(path));
+	return platform_path_is_absolute(view_from(path));
 }
 
 // A directory-relative spelling must work independently of the host's root and drive syntax.
@@ -192,21 +228,33 @@ platform_path_normalize(const char *path, memory::Allocator *allocator = memory:
 }
 
 CORE_API String
-platform_path_get_absolute(const String &path, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_get_absolute(String_View path, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_get_absolute(const String &path, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_get_absolute(view_from(path), allocator);
+}
 
 inline static String
 platform_path_get_absolute(const char *path, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_get_absolute(string_literal(path), allocator);
+	return platform_path_get_absolute(view_from(path), allocator);
 }
 
 CORE_API String
-platform_path_get_directory(const String &path, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_get_directory(String_View path, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_get_directory(const String &path, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_get_directory(view_from(path), allocator);
+}
 
 inline static String
 platform_path_get_directory(const char *path, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_get_directory(string_literal(path), allocator);
+	return platform_path_get_directory(view_from(path), allocator);
 }
 
 CORE_API String
@@ -222,12 +270,18 @@ CORE_API String
 platform_path_get_cache_directory(memory::Allocator *allocator = memory::heap_allocator());
 
 CORE_API void
-platform_path_set_current_working_directory(const String &path);
+platform_path_set_current_working_directory(String_View path);
+
+inline static void
+platform_path_set_current_working_directory(const String &path)
+{
+	platform_path_set_current_working_directory(view_from(path));
+}
 
 inline static void
 platform_path_set_current_working_directory(const char *path)
 {
-	platform_path_set_current_working_directory(string_literal(path));
+	platform_path_set_current_working_directory(view_from(path));
 }
 
 /**
@@ -243,107 +297,161 @@ CORE_API String
 platform_path_get_current_module_path(memory::Allocator *allocator = memory::heap_allocator());
 
 CORE_API String
-platform_path_get_file_name(const String &path, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_get_file_name(String_View path, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_get_file_name(const String &path, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_get_file_name(view_from(path), allocator);
+}
 
 inline static String
 platform_path_get_file_name(const char *path, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_get_file_name(string_literal(path), allocator);
+	return platform_path_get_file_name(view_from(path), allocator);
 }
 
 /** On iOS, path may be an opaque core-document token returned by a Core document dialog. */
 CORE_API String
-platform_path_read_file(const String &path, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_read_file(String_View path, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_read_file(const String &path, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_read_file(view_from(path), allocator);
+}
 
 inline static String
 platform_path_read_file(const char *path, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_read_file(string_literal(path), allocator);
+	return platform_path_read_file(view_from(path), allocator);
 }
 
 /** On iOS, path may be an opaque core-document token returned by a Core document dialog. */
 CORE_API U64
-platform_path_write_file(const String &path, Memory_Block block);
+platform_path_write_file(String_View path, Memory_Block block);
 
 inline static U64
-platform_path_write_file(const char *path, Memory_Block block)
-{
-	return platform_path_write_file(string_literal(path), block);
-}
-
-inline static U64
-platform_path_write_file(const String &path, const String &content)
+platform_path_write_file(String_View path, String_View content)
 {
 	return platform_path_write_file(path, Memory_Block{(void *)content.data, content.count});
 }
 
 inline static U64
+platform_path_write_file(String_View path, const String &content)
+{
+	return platform_path_write_file(path, view_from(content));
+}
+
+inline static U64
+platform_path_write_file(String_View path, const char *content)
+{
+	return platform_path_write_file(path, view_from(content));
+}
+
+inline static U64
+platform_path_write_file(const String &path, Memory_Block block)
+{
+	return platform_path_write_file(view_from(path), block);
+}
+
+inline static U64
+platform_path_write_file(const char *path, Memory_Block block)
+{
+	return platform_path_write_file(view_from(path), block);
+}
+
+inline static U64
+platform_path_write_file(const String &path, const String &content)
+{
+	return platform_path_write_file(view_from(path), view_from(content));
+}
+
+inline static U64
 platform_path_write_file(const String &path, const char *content)
 {
-	return platform_path_write_file(path, string_literal(content));
+	return platform_path_write_file(view_from(path), view_from(content));
 }
 
 inline static U64
 platform_path_write_file(const char *path, const String &content)
 {
-	return platform_path_write_file(string_literal(path), Memory_Block{(void *)content.data, content.count});
+	return platform_path_write_file(view_from(path), view_from(content));
 }
 
 inline static U64
 platform_path_write_file(const char *path, const char *content)
 {
-	return platform_path_write_file(string_literal(path), string_literal(content));
+	return platform_path_write_file(view_from(path), view_from(content));
 }
 
 CORE_API bool
-platform_path_copy_file(const String &from, const String &to);
+platform_path_copy_file(String_View from, String_View to);
+
+inline static bool
+platform_path_copy_file(const String &from, const String &to)
+{
+	return platform_path_copy_file(view_from(from), view_from(to));
+}
 
 inline static bool
 platform_path_copy_file(const String &from, const char *to)
 {
-	return platform_path_copy_file(from, string_literal(to));
+	return platform_path_copy_file(view_from(from), view_from(to));
 }
 
 inline static bool
 platform_path_copy_file(const char *from, const String &to)
 {
-	return platform_path_copy_file(string_literal(from), to);
+	return platform_path_copy_file(view_from(from), view_from(to));
 }
 
 inline static bool
 platform_path_copy_file(const char *from, const char *to)
 {
-	return platform_path_copy_file(string_literal(from), string_literal(to));
+	return platform_path_copy_file(view_from(from), view_from(to));
 }
 
 CORE_API bool
-platform_path_replace_file(const String &source, const String &destination);
+platform_path_replace_file(String_View source, String_View destination);
+
+inline static bool
+platform_path_replace_file(const String &source, const String &destination)
+{
+	return platform_path_replace_file(view_from(source), view_from(destination));
+}
 
 inline static bool
 platform_path_replace_file(const String &source, const char *destination)
 {
-	return platform_path_replace_file(source, string_literal(destination));
+	return platform_path_replace_file(view_from(source), view_from(destination));
 }
 
 inline static bool
 platform_path_replace_file(const char *source, const String &destination)
 {
-	return platform_path_replace_file(string_literal(source), destination);
+	return platform_path_replace_file(view_from(source), view_from(destination));
 }
 
 inline static bool
 platform_path_replace_file(const char *source, const char *destination)
 {
-	return platform_path_replace_file(string_literal(source), string_literal(destination));
+	return platform_path_replace_file(view_from(source), view_from(destination));
 }
 
 CORE_API bool
-platform_path_delete_file(const String &path);
+platform_path_delete_file(String_View path);
+
+inline static bool
+platform_path_delete_file(const String &path)
+{
+	return platform_path_delete_file(view_from(path));
+}
 
 inline static bool
 platform_path_delete_file(const char *path)
 {
-	return platform_path_delete_file(string_literal(path));
+	return platform_path_delete_file(view_from(path));
 }
 
 // Deletes an empty directory by default; recursive deletion does not follow links.
@@ -363,153 +471,195 @@ platform_path_delete_directory(const char *path, bool recursive = false)
 }
 
 CORE_API Array<String>
-platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_list_files(String_View directory, String_View extension_filter, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static Array<String>
+platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_list_files(view_from(directory), view_from(extension_filter), allocator);
+}
 
 inline static Array<String>
 platform_path_list_files(const String &directory, const char *extension_filter, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files(directory, string_literal(extension_filter), allocator);
+	return platform_path_list_files(view_from(directory), view_from(extension_filter), allocator);
 }
 
 inline static Array<String>
 platform_path_list_files(const char *directory, const String &extension_filter, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files(string_literal(directory), extension_filter, allocator);
+	return platform_path_list_files(view_from(directory), view_from(extension_filter), allocator);
 }
 
 inline static Array<String>
 platform_path_list_files(const char *directory, const char *extension_filter, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files(string_literal(directory), string_literal(extension_filter), allocator);
+	return platform_path_list_files(view_from(directory), view_from(extension_filter), allocator);
 }
 
 CORE_API Array<String>
-platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_list_files_recursive(String_View directory, String_View extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static Array<String>
+platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_list_files_recursive(view_from(directory), view_from(extension_filter), excluded_directories, allocator);
+}
 
 inline static Array<String>
 platform_path_list_files_recursive(const String &directory, const char *extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files_recursive(directory, string_literal(extension_filter), excluded_directories, allocator);
+	return platform_path_list_files_recursive(view_from(directory), view_from(extension_filter), excluded_directories, allocator);
 }
 
 inline static Array<String>
 platform_path_list_files_recursive(const char *directory, const String &extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files_recursive(string_literal(directory), extension_filter, excluded_directories, allocator);
+	return platform_path_list_files_recursive(view_from(directory), view_from(extension_filter), excluded_directories, allocator);
 }
 
 inline static Array<String>
 platform_path_list_files_recursive(const char *directory, const char *extension_filter, View<const String_View> excluded_directories = {}, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_list_files_recursive(string_literal(directory), string_literal(extension_filter), excluded_directories, allocator);
+	return platform_path_list_files_recursive(view_from(directory), view_from(extension_filter), excluded_directories, allocator);
 }
 
 CORE_API String
-platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_create_file(String_View directory, String_View name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator());
 
 inline static String
-platform_path_create_file(const String &directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
-{
-	return platform_path_create_file(directory, string_literal(name), permission, allocator);
-}
-
-inline static String
-platform_path_create_file(const char *directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
-{
-	return platform_path_create_file(string_literal(directory), name, permission, allocator);
-}
-
-inline static String
-platform_path_create_file(const char *directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
-{
-	return platform_path_create_file(string_literal(directory), string_literal(name), permission, allocator);
-}
-
-inline static String
-platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
+platform_path_create_file(String_View directory, String_View name, memory::Allocator *allocator = memory::heap_allocator())
 {
 	return platform_path_create_file(directory, name, PLATFORM_FILE_PERMISSION_DEFAULT, allocator);
 }
 
 inline static String
+platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(view_from(directory), view_from(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const String &directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(view_from(directory), view_from(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const char *directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(view_from(directory), view_from(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const char *directory, const char *name, Platform_File_Permission permission, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(view_from(directory), view_from(name), permission, allocator);
+}
+
+inline static String
+platform_path_create_file(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_file(view_from(directory), view_from(name), allocator);
+}
+
+inline static String
 platform_path_create_file(const String &directory, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_file(directory, string_literal(name), allocator);
+	return platform_path_create_file(view_from(directory), view_from(name), allocator);
 }
 
 inline static String
 platform_path_create_file(const char *directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_file(string_literal(directory), name, allocator);
+	return platform_path_create_file(view_from(directory), view_from(name), allocator);
 }
 
 inline static String
 platform_path_create_file(const char *directory, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_file(string_literal(directory), string_literal(name), allocator);
+	return platform_path_create_file(view_from(directory), view_from(name), allocator);
 }
 
 CORE_API String
-platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_create_directory(String_View directory, String_View name, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_create_directory(view_from(directory), view_from(name), allocator);
+}
 
 inline static String
 platform_path_create_directory(const String &directory, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_directory(directory, string_literal(name), allocator);
+	return platform_path_create_directory(view_from(directory), view_from(name), allocator);
 }
 
 inline static String
 platform_path_create_directory(const char *directory, const String &name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_directory(string_literal(directory), name, allocator);
+	return platform_path_create_directory(view_from(directory), view_from(name), allocator);
 }
 
 inline static String
 platform_path_create_directory(const char *directory, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_create_directory(string_literal(directory), string_literal(name), allocator);
+	return platform_path_create_directory(view_from(directory), view_from(name), allocator);
 }
 
 CORE_API String
-platform_path_rename(const String &path, const String &name, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_rename(String_View path, String_View name, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_rename(const String &path, const String &name, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_rename(view_from(path), view_from(name), allocator);
+}
 
 inline static String
 platform_path_rename(const String &path, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_rename(path, string_literal(name), allocator);
+	return platform_path_rename(view_from(path), view_from(name), allocator);
 }
 
 inline static String
 platform_path_rename(const char *path, const String &name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_rename(string_literal(path), name, allocator);
+	return platform_path_rename(view_from(path), view_from(name), allocator);
 }
 
 inline static String
 platform_path_rename(const char *path, const char *name, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_rename(string_literal(path), string_literal(name), allocator);
+	return platform_path_rename(view_from(path), view_from(name), allocator);
 }
 
 CORE_API String
-platform_path_move(const String &path, const String &directory, memory::Allocator *allocator = memory::heap_allocator());
+platform_path_move(String_View path, String_View directory, memory::Allocator *allocator = memory::heap_allocator());
+
+inline static String
+platform_path_move(const String &path, const String &directory, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return platform_path_move(view_from(path), view_from(directory), allocator);
+}
 
 inline static String
 platform_path_move(const String &path, const char *directory, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_move(path, string_literal(directory), allocator);
+	return platform_path_move(view_from(path), view_from(directory), allocator);
 }
 
 inline static String
 platform_path_move(const char *path, const String &directory, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_move(string_literal(path), directory, allocator);
+	return platform_path_move(view_from(path), view_from(directory), allocator);
 }
 
 inline static String
 platform_path_move(const char *path, const char *directory, memory::Allocator *allocator = memory::heap_allocator())
 {
-	return platform_path_move(string_literal(path), string_literal(directory), allocator);
+	return platform_path_move(view_from(path), view_from(directory), allocator);
 }
 
 // ============================================================

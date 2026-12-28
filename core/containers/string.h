@@ -49,14 +49,19 @@ string_from(const char *c_string, memory::Allocator *allocator = memory::heap_al
 }
 
 inline static String
-string_from(const char *first, const char *last, memory::Allocator *allocator = memory::heap_allocator())
+string_from(String_View value, memory::Allocator *allocator = memory::heap_allocator())
 {
-	auto length = last - first;
-	auto self = array_init_with_capacity<char>(length + 1, allocator);
-	for (const char *it = first; it != last; ++it)
-		self[self.count++] = *it;
+	String self = string_with_capacity(value.count + 1, allocator);
+	for (char c : value)
+		self.data[self.count++] = c;
 	self.data[self.count] = '\0';
 	return self;
+}
+
+inline static String
+string_from(const char *first, const char *last, memory::Allocator *allocator = memory::heap_allocator())
+{
+	return string_from(view_from(first, last), allocator);
 }
 
 inline static String
@@ -248,7 +253,7 @@ string_find_first_of(const char *c_string, const char *to_find, U64 start = 0)
 }
 
 inline static U64
-string_find_first_of(const String &self, char c, U64 start = 0)
+string_find_first_of(String_View self, char c, U64 start = 0)
 {
 	if (start >= self.count)
 		return U64(-1);
@@ -261,9 +266,15 @@ string_find_first_of(const String &self, char c, U64 start = 0)
 }
 
 inline static U64
+string_find_first_of(const String &self, char c, U64 start = 0)
+{
+	return string_find_first_of(view_from(self), c, start);
+}
+
+inline static U64
 string_find_first_of(const char *c_string, char c, U64 start = 0)
 {
-	return string_find_first_of(string_literal(c_string), c, start);
+	return string_find_first_of(view_from(c_string), c, start);
 }
 
 inline static U64
@@ -312,7 +323,7 @@ string_find_last_of(const char *c_string, const char *to_find)
 }
 
 inline static U64
-string_find_last_of(const String &self, char c)
+string_find_last_of(String_View self, char c)
 {
 	for (U64 i = self.count - 1; i != U64(-1); --i)
 	{
@@ -320,6 +331,12 @@ string_find_last_of(const String &self, char c)
 			return i;
 	}
 	return U64(-1);
+}
+
+inline static U64
+string_find_last_of(const String &self, char c)
+{
+	return string_find_last_of(view_from(self), c);
 }
 
 inline static bool
@@ -403,9 +420,9 @@ string_starts_with(const String &self, char c)
 }
 
 inline static bool
-string_starts_with(const String &self, const String &prefix)
+string_starts_with(String_View self, String_View prefix)
 {
-	if(self.count < prefix.count)
+	if (self.count < prefix.count)
 		return false;
 
 	for (U64 i = 0; i < prefix.count; ++i)
@@ -413,6 +430,18 @@ string_starts_with(const String &self, const String &prefix)
 			return false;
 
 	return true;
+}
+
+inline static bool
+string_starts_with(const String &self, const String &prefix)
+{
+	return string_starts_with(view_from(self), view_from(prefix));
+}
+
+inline static bool
+string_starts_with(String_View self, const char *prefix)
+{
+	return string_starts_with(self, view_from(prefix));
 }
 
 inline static bool

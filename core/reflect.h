@@ -9,6 +9,7 @@
 
 /*
 	TODO:
+	- [ ] Make concurrent first calls to type_of safe. Initialize struct and enum metadata once without writing to const objects.
 	- [x] Generate reflection
 		- [x] Primitives.
 			- [x] void?

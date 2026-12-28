@@ -237,32 +237,173 @@ _window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 	return DefWindowProc(hwnd, msg, wparam, lparam);
 }
 
+inline static String
+_platform_win32_path_string(String_View path)
+{
+	// An embedded null would make the OS use only the prefix of the path.
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return {};
+
+	return string_from(path, memory::temp_allocator());
+}
+
+inline static DWORD
+_platform_win32_path_get_attributes(String_View path)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return INVALID_FILE_ATTRIBUTES;
+
+	return ::GetFileAttributes(path_string.data);
+}
+
+inline static String
+_platform_win32_path_trimmed(String_View path)
+{
+	String source = _platform_win32_path_string(path);
+	while (source.count > 1 && (source[source.count - 1] == '/' || source[source.count - 1] == '\\'))
+	{
+		if (source.count == 3 && source[1] == ':')
+			break;
+		string_resize(source, source.count - 1);
+	}
+
+	if (source.count != path.count && !platform_path_is_directory(source))
+		return {};
+	return source;
+}
+
+inline static bool
+_platform_win32_extension_matches(String_View file_name, String_View extension_filter)
+{
+	if (extension_filter.count == 0)
+		return true;
+
+	U64 extension_position = string_find_last_of(file_name, '.');
+	if (extension_position == U64(-1))
+		return false;
+
+	return view_from(file_name.data + extension_position + 1, file_name.count - extension_position - 1) == extension_filter;
+}
+
+inline static String
+_platform_win32_path_join(String_View directory, String_View name, memory::Allocator *allocator)
+{
+	if (directory.count == 0 || name.count == 0)
+		return string_init(allocator);
+
+	String result = string_with_capacity(directory.count + name.count + 2, allocator);
+	string_append(result, directory);
+	bool drive_relative = directory.count == 2 && directory[1] == ':';
+	if (!drive_relative && result[result.count - 1] != '/' && result[result.count - 1] != '\\')
+		string_append(result, '/');
+	string_append(result, name);
+	string_replace(result, '\\', '/');
+	return result;
+}
+
+inline static String
+_platform_win32_path_parent(String_View path, memory::Allocator *allocator)
+{
+	String result = string_from(path, allocator);
+	string_replace(result, '\\', '/');
+
+	U64 slash = string_find_last_of(result, '/');
+	if (slash == U64_MAX && result.count >= 2 && result[1] == ':')
+	{
+		string_resize(result, 2);
+	}
+	else if (slash == U64_MAX)
+	{
+		string_clear(result);
+		string_append(result, '.');
+	}
+	else
+	{
+		if (slash == 2 && result[1] == ':')
+			++slash;
+		string_resize(result, u64_max(1, slash));
+	}
+	return result;
+}
+
+inline static void
+_platform_win32_path_list_files_recursive(Array<String> &files, String_View directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+{
+	String search_path = string_from(directory, memory::temp_allocator());
+	if (search_path.count > 0 && search_path.data[search_path.count - 1] != '/')
+		array_push(search_path, '/');
+	string_append(search_path, "*.*");
+
+	WIN32_FIND_DATA find_data = {};
+	HANDLE find_handle = ::FindFirstFile(search_path.data, &find_data);
+	if (find_handle == INVALID_HANDLE_VALUE)
+		return;
+	DEFER(validate(::FindClose(find_handle), "[PLATFORM][WIN32]: Failed to close recursive find handle."););
+
+	do
+	{
+		String_View file_name = view_from((const char *)find_data.cFileName);
+		if (file_name == "." || file_name == "..")
+			continue;
+
+		String child_path = _platform_win32_path_join(directory, file_name, memory::temp_allocator());
+		if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		{
+			bool excluded = false;
+			for (String_View name : excluded_directories)
+			{
+				if (file_name.count != name.count)
+					continue;
+
+				bool equal = true;
+				for (U64 i = 0; i < name.count; ++i)
+					equal &= string_to_lowercase(file_name[i]) == string_to_lowercase(name[i]);
+
+				excluded |= equal;
+			}
+
+			if (!excluded)
+				_platform_win32_path_list_files_recursive(files, view_from(child_path), extension_filter, excluded_directories, allocator);
+
+			continue;
+		}
+
+		if (_platform_win32_extension_matches(file_name, extension_filter))
+			array_push(files, string_copy(child_path, allocator));
+
+	} while (::FindNextFile(find_handle, &find_data));
+}
+
 // API.
 
 // C++.
 bool
-platform_path_is_valid(const String &path)
+platform_path_is_valid(String_View path)
 {
-	DWORD attributes = ::GetFileAttributes(path.data);
+	DWORD attributes = _platform_win32_path_get_attributes(path);
 	return attributes != INVALID_FILE_ATTRIBUTES;
 }
 
 bool
-platform_path_is_file(const String &path)
+platform_path_is_file(String_View path)
 {
-	DWORD attributes = ::GetFileAttributes(path.data);
+	DWORD attributes = _platform_win32_path_get_attributes(path);
 	return (attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY));
 }
 
 bool
-platform_path_is_directory(const String &path)
+platform_path_is_directory(String_View path)
 {
-	DWORD attributes = ::GetFileAttributes(path.data);
+	DWORD attributes = _platform_win32_path_get_attributes(path);
 	return (attributes != INVALID_FILE_ATTRIBUTES && attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
 bool
-platform_path_is_absolute(const String &path)
+platform_path_is_absolute(String_View path)
 {
 	if (path.count >= 2 && (path[0] == '/' || path[0] == '\\') && (path[1] == '/' || path[1] == '\\'))
 		return true;
@@ -375,13 +516,20 @@ platform_path_normalize(String_View path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_absolute(const String &path, memory::Allocator *allocator)
+platform_path_get_absolute(String_View path, memory::Allocator *allocator)
 {
-	DWORD required_length = ::GetFullPathName(path.data, 0, nullptr, nullptr);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return string_init(allocator);
+
+	DWORD required_length = ::GetFullPathName(path_string.data, 0, nullptr, nullptr);
 	validate(required_length > 0, "[PLATFORM][WIN32]: Failed to get absolute path length.");
 
 	String full_path = string_with_capacity(required_length + 1, allocator);
-	DWORD full_path_length = ::GetFullPathName(path.data, (DWORD)full_path.capacity, full_path.data, nullptr);
+	DWORD full_path_length = ::GetFullPathName(path_string.data, (DWORD)full_path.capacity, full_path.data, nullptr);
 	validate(full_path_length > 0 && full_path_length < full_path.capacity, "[PLATFORM][WIN32]: Failed to get absolute path.");
 	string_resize(full_path, full_path_length);
 
@@ -391,34 +539,18 @@ platform_path_get_absolute(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_directory(const String &path, memory::Allocator *allocator)
+platform_path_get_directory(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
-		return string_literal("");
-
-	String path_directory = string_copy(path, allocator);
-	string_replace(path_directory, '\\', '/');
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
 
 	if (platform_path_is_directory(path))
-		return path_directory;
-
-	U64 path_directory_length = string_find_last_of(path_directory, '/');
-	if (path_directory_length == U64(-1) && path_directory.count >= 2 && path_directory[1] == ':')
 	{
-		string_resize(path_directory, 2);
+		String result = string_from(path, allocator);
+		string_replace(result, '\\', '/');
+		return result;
 	}
-	else if (path_directory_length == U64(-1))
-	{
-		string_clear(path_directory);
-		string_append(path_directory, '.');
-	}
-	else
-	{
-		if (path_directory_length == 2 && path_directory[1] == ':')
-			++path_directory_length;
-		string_resize(path_directory, u64_max(1, path_directory_length));
-	}
-	return path_directory;
+	return _platform_win32_path_parent(path, allocator);
 }
 
 String
@@ -658,11 +790,17 @@ platform_environment_variable_get(const String &name, memory::Allocator *allocat
 }
 
 void
-platform_path_set_current_working_directory(const String &path)
+platform_path_set_current_working_directory(String_View path)
 {
-	String path_temp = string_copy(path, memory::temp_allocator());
-	string_replace(path_temp, '\\', '/');
-	validate(::SetCurrentDirectory(path_temp.data));
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return;
+
+	string_replace(path_string, '\\', '/');
+	validate(::SetCurrentDirectory(path_string.data));
 }
 
 String
@@ -690,9 +828,9 @@ platform_path_get_current_module_path(memory::Allocator *allocator)
 }
 
 String
-platform_path_get_file_name(const String &path, memory::Allocator *allocator)
+platform_path_get_file_name(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
 		return string_init(allocator);
 
 	U64 slash = string_find_last_of(path, '/');
@@ -702,7 +840,7 @@ platform_path_get_file_name(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_read_file(const String &path, memory::Allocator *allocator)
+platform_path_read_file(String_View path, memory::Allocator *allocator)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
@@ -731,9 +869,16 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 }
 
 U64
-platform_path_write_file(const String &path, Memory_Block block)
+platform_path_write_file(String_View path, Memory_Block block)
 {
-	HANDLE file_handle = ::CreateFileA(path.data, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return 0;
+
+	HANDLE file_handle = ::CreateFileA(path_string.data, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
 	if (file_handle == INVALID_HANDLE_VALUE)
 		return 0;
 
@@ -743,8 +888,15 @@ platform_path_write_file(const String &path, Memory_Block block)
 }
 
 Platform_File_Handle
-platform_file_open(const String &path, Platform_File_Mode mode)
+platform_file_open(String_View path, Platform_File_Mode mode)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return PLATFORM_FILE_HANDLE_INVALID;
+
 	DWORD access   = 0;
 	DWORD creation = 0;
 
@@ -768,7 +920,7 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 			break;
 	}
 
-	HANDLE handle = ::CreateFileA(path.data, access, FILE_SHARE_READ, nullptr, creation, FILE_ATTRIBUTE_NORMAL, nullptr);
+	HANDLE handle = ::CreateFileA(path_string.data, access, FILE_SHARE_READ, nullptr, creation, FILE_ATTRIBUTE_NORMAL, nullptr);
 	return handle == INVALID_HANDLE_VALUE ? PLATFORM_FILE_HANDLE_INVALID : (Platform_File_Handle)handle;
 }
 
@@ -959,66 +1111,18 @@ platform_stdout_write(const void *data, U64 size, Platform_IO_Cancellation *canc
 	return count;
 }
 
-inline static bool
-_platform_win32_extension_matches(const String &file_name, const String &extension_filter)
-{
-	if (extension_filter.count == 0)
-		return true;
-
-	U64 extension_position = string_find_last_of(file_name, '.');
-	if (extension_position == U64(-1))
-		return false;
-
-	U64 extension_count = file_name.count - extension_position - 1;
-	if (extension_count != extension_filter.count)
-		return false;
-
-	for (U64 i = 0; i < extension_count; ++i)
-	{
-		if (file_name.data[extension_position + 1 + i] != extension_filter.data[i])
-			return false;
-	}
-
-	return true;
-}
-
-inline static String
-_platform_win32_path_join(const String &directory, const String &name, memory::Allocator *allocator)
-{
-	if (directory.count == 0 || name.count == 0)
-		return string_init(allocator);
-
-	String result = string_copy(directory, allocator);
-	string_replace(result, '\\', '/');
-	if (result[result.count - 1] != '/')
-		string_append(result, '/');
-	string_append(result, name);
-	string_replace(result, '\\', '/');
-	return result;
-}
-
-inline static String
-_platform_win32_path_parent(const String &path, memory::Allocator *allocator)
-{
-	String result = string_copy(path, allocator);
-	string_replace(result, '\\', '/');
-	U64 slash = string_find_last_of(result, '/');
-	if (slash == U64(-1))
-	{
-		string_clear(result);
-		string_append(result, '.');
-		return result;
-	}
-	string_resize(result, slash);
-	return result;
-}
-
 Array<String>
-platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator)
+platform_path_list_files(String_View directory, String_View extension_filter, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	Array<String> files = array_init<String>(allocator);
 
-	String search_path = string_copy(directory, memory::temp_allocator());
+	String search_path = string_from(directory, memory::temp_allocator());
 	if (search_path.count > 0 && search_path.data[search_path.count - 1] != '/')
 		array_push(search_path, '/');
 	string_append(search_path, "*.*");
@@ -1034,75 +1138,36 @@ platform_path_list_files(const String &directory, const String &extension_filter
 		if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
 			continue;
 
-		String file_name = string_from(find_data.cFileName, memory::temp_allocator());
+		String_View file_name = view_from((const char *)find_data.cFileName);
 		if (!_platform_win32_extension_matches(file_name, extension_filter))
 			continue;
 
-		array_push(files, string_copy(file_name, allocator));
+		array_push(files, string_from(file_name, allocator));
 	} while (::FindNextFile(find_handle, &find_data));
 
 	return files;
 }
 
-inline static void
-_platform_win32_path_list_files_recursive(Array<String> &files, const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
-{
-	String search_path = string_copy(directory, memory::temp_allocator());
-	if (search_path.count > 0 && search_path.data[search_path.count - 1] != '/')
-		array_push(search_path, '/');
-	string_append(search_path, "*.*");
-
-	WIN32_FIND_DATA find_data = {};
-	HANDLE find_handle = ::FindFirstFile(search_path.data, &find_data);
-	if (find_handle == INVALID_HANDLE_VALUE)
-		return;
-	DEFER(validate(::FindClose(find_handle), "[PLATFORM][WIN32]: Failed to close recursive find handle."););
-
-	do
-	{
-		String file_name = string_from(find_data.cFileName, memory::temp_allocator());
-		if (file_name == "." || file_name == "..")
-			continue;
-
-		String child_path = _platform_win32_path_join(directory, file_name, memory::temp_allocator());
-		if (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-		{
-			bool excluded = false;
-			for (String_View name : excluded_directories)
-			{
-				if (file_name.count != name.count)
-					continue;
-
-				bool equal = true;
-				for (U64 i = 0; i < name.count; ++i)
-					equal &= string_to_lowercase(file_name[i]) == string_to_lowercase(name[i]);
-
-				excluded |= equal;
-			}
-
-			if (!excluded)
-				_platform_win32_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
-
-			continue;
-		}
-
-		if (_platform_win32_extension_matches(file_name, extension_filter))
-			array_push(files, string_copy(child_path, allocator));
-
-	} while (::FindNextFile(find_handle, &find_data));
-}
-
 Array<String>
-platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+platform_path_list_files_recursive(String_View directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	Array<String> files = array_init<String>(allocator);
 	_platform_win32_path_list_files_recursive(files, directory, extension_filter, excluded_directories, allocator);
 	return files;
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, Platform_File_Permission, memory::Allocator *allocator)
+platform_path_create_file(String_View directory, String_View name, Platform_File_Permission, memory::Allocator *allocator)
 {
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	String result = _platform_win32_path_join(directory, name, allocator);
 	if (result.count == 0)
 		return result;
@@ -1118,8 +1183,11 @@ platform_path_create_file(const String &directory, const String &name, Platform_
 }
 
 String
-platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_directory(String_View directory, String_View name, memory::Allocator *allocator)
 {
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	String result = _platform_win32_path_join(directory, name, allocator);
 	if (result.count == 0)
 		return result;
@@ -1138,19 +1206,9 @@ platform_path_delete_directory(String_View path, bool recursive)
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
-	if (path.count == 0)
+	String directory = _platform_win32_path_trimmed(path);
+	if (directory.count == 0)
 		return false;
-	for (char c : path)
-		if (c == '\0')
-			return false;
-
-	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
-	while (directory.count > 1 && (directory[directory.count - 1] == '/' || directory[directory.count - 1] == '\\'))
-	{
-		if (directory.count == 3 && directory[1] == ':')
-			break;
-		string_resize(directory, directory.count - 1);
-	}
 
 	if (!recursive)
 		return ::RemoveDirectoryA(directory.data);
@@ -1203,14 +1261,21 @@ platform_path_delete_directory(String_View path, bool recursive)
 }
 
 String
-platform_path_rename(const String &path, const String &name, memory::Allocator *allocator)
+platform_path_rename(String_View path, String_View name, memory::Allocator *allocator)
 {
-	String directory = _platform_win32_path_parent(path, memory::temp_allocator());
-	String result = _platform_win32_path_join(directory, name, allocator);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_trimmed(path);
+	if (path_string.data == nullptr || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	String directory = _platform_win32_path_parent(view_from(path_string), memory::temp_allocator());
+	String result = _platform_win32_path_join(view_from(directory), name, allocator);
 	if (result.count == 0)
 		return result;
 
-	if (!::MoveFileExA(path.data, result.data, MOVEFILE_COPY_ALLOWED))
+	if (!::MoveFileExA(path_string.data, result.data, MOVEFILE_COPY_ALLOWED))
 	{
 		string_deinit(result);
 		return string_init(allocator);
@@ -1219,14 +1284,21 @@ platform_path_rename(const String &path, const String &name, memory::Allocator *
 }
 
 String
-platform_path_move(const String &path, const String &directory, memory::Allocator *allocator)
+platform_path_move(String_View path, String_View directory, memory::Allocator *allocator)
 {
-	String name = platform_path_get_file_name(path, memory::temp_allocator());
-	String result = _platform_win32_path_join(directory, name, allocator);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_trimmed(path);
+	if (path_string.data == nullptr || string_find_first_of(directory, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	String name = platform_path_get_file_name(view_from(path_string), memory::temp_allocator());
+	String result = _platform_win32_path_join(directory, view_from(name), allocator);
 	if (result.count == 0)
 		return result;
 
-	if (!::MoveFileExA(path.data, result.data, MOVEFILE_COPY_ALLOWED))
+	if (!::MoveFileExA(path_string.data, result.data, MOVEFILE_COPY_ALLOWED))
 	{
 		string_deinit(result);
 		return string_init(allocator);
@@ -2028,10 +2100,17 @@ platform_set_current_directory()
 }
 
 U64
-platform_path_get_file_size(const String &path)
+platform_path_get_file_size(String_View path)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return 0;
+
 	WIN32_FILE_ATTRIBUTE_DATA data = {};
-	if (::GetFileAttributesExA(path.data, GetFileExInfoStandard, &data) == false)
+	if (::GetFileAttributesExA(path_string.data, GetFileExInfoStandard, &data) == false)
 		return 0;
 
 	LARGE_INTEGER size;
@@ -2041,21 +2120,44 @@ platform_path_get_file_size(const String &path)
 }
 
 bool
-platform_path_copy_file(const String &from, const String &to)
+platform_path_copy_file(String_View from, String_View to)
 {
-	return ::CopyFileA(from.data, to.data, false);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String from_string = _platform_win32_path_string(from);
+	String to_string = _platform_win32_path_string(to);
+	if (from_string.data == nullptr || to_string.data == nullptr)
+		return false;
+
+	return ::CopyFileA(from_string.data, to_string.data, false);
 }
 
 bool
-platform_path_replace_file(const String &source, const String &destination)
+platform_path_replace_file(String_View source, String_View destination)
 {
-	return ::MoveFileExA(source.data, destination.data, MOVEFILE_REPLACE_EXISTING) != 0;
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String source_string = _platform_win32_path_string(source);
+	String destination_string = _platform_win32_path_string(destination);
+	if (source_string.data == nullptr || destination_string.data == nullptr)
+		return false;
+
+	return ::MoveFileExA(source_string.data, destination_string.data, MOVEFILE_REPLACE_EXISTING) != 0;
 }
 
 bool
-platform_path_delete_file(const String &path)
+platform_path_delete_file(String_View path)
 {
-	return ::DeleteFileA(path.data);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_win32_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	return ::DeleteFileA(path_string.data);
 }
 
 String

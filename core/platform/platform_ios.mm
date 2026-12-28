@@ -136,8 +136,8 @@ struct Platform_IOS_File_Dialog;
 @interface Platform_IOS_Document_Token : NSObject
 + (String)encodeBookmarkData:(NSData *)bookmark_data allocator:(memory::Allocator *)allocator;
 + (String)encodeURL:(NSURL *)url allocator:(memory::Allocator *)allocator;
-+ (NSData *)copyBookmarkDataFromToken:(const String &)token;
-+ (NSURL *)copyURLFromToken:(const String &)token;
++ (NSData *)copyBookmarkDataFromToken:(String_View)token;
++ (NSURL *)copyURLFromToken:(String_View)token;
 @end
 
 @interface Platform_IOS_File_Dialog_Controller : UIDocumentPickerViewController<UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
@@ -249,9 +249,12 @@ inline static constexpr const char *PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX = "core-d
 	return [self encodeBookmarkData:bookmark_data allocator:allocator];
 }
 
-+ (NSData *)copyBookmarkDataFromToken:(const String &)token
++ (NSData *)copyBookmarkDataFromToken:(String_View)token
 {
-	String prefix = string_literal(PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String_View prefix = view_from(PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX);
 	if (!string_starts_with(token, prefix) || token.count <= prefix.count)
 		return nil;
 
@@ -289,7 +292,7 @@ inline static constexpr const char *PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX = "core-d
 	}
 
 	String canonical_token = [self encodeBookmarkData:bookmark_data allocator:memory::temp_allocator()];
-	if (canonical_token != token)
+	if (view_from(canonical_token) != token)
 	{
 		[bookmark_data release];
 		return nil;
@@ -297,7 +300,7 @@ inline static constexpr const char *PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX = "core-d
 	return bookmark_data;
 }
 
-+ (NSURL *)copyURLFromToken:(const String &)token
++ (NSURL *)copyURLFromToken:(String_View)token
 {
 	NSData *bookmark_data = [self copyBookmarkDataFromToken:token];
 	if (bookmark_data == nil)
@@ -437,7 +440,7 @@ _platform_ios_key_from_hid_usage(UIKeyboardHIDUsage usage) API_AVAILABLE(ios(13.
 }
 
 inline static NSString *
-_platform_ios_ns_string(const String &string)
+_platform_ios_ns_string(String_View string)
 {
 	if (string.count == 0)
 		return @"";
@@ -560,7 +563,7 @@ _platform_ios_text_input_event_push(Platform_Window_Context *context, Platform_T
 inline static void
 _platform_ios_text_input_replace(Platform_Window_Context *context, NSRange range, NSString *replacement, NSRange selected_range, bool composing)
 {
-	NSString *current = _platform_ios_ns_string(context->text_input_text);
+	NSString *current = _platform_ios_ns_string(view_from(context->text_input_text));
 	validate(current != nil, "[PLATFORM][IOS]: Text input snapshot must contain valid UTF-8.");
 	if (current == nil)
 		return;
@@ -1006,7 +1009,7 @@ deleteBackward
 	if (_context == nullptr || !_context->text_input.enabled)
 		return;
 
-	NSString *text = _platform_ios_ns_string(_context->text_input_text);
+	NSString *text = _platform_ios_ns_string(view_from(_context->text_input_text));
 	if (text == nil)
 		return;
 	NSRange selection = _platform_ios_text_input_ns_range(_context, _context->text_input.selection_start, _context->text_input.selection_end);
@@ -1047,7 +1050,7 @@ textInRange:(UITextRange *)range
 	if (_context == nullptr || ![range isKindOfClass:[Platform_IOS_Text_Range class]])
 		return nil;
 
-	NSString *text = _platform_ios_ns_string(_context->text_input_text);
+	NSString *text = _platform_ios_ns_string(view_from(_context->text_input_text));
 	Platform_IOS_Text_Range *platform_range = (Platform_IOS_Text_Range *)range;
 	NSRange ns_range = _platform_ios_text_input_range_clamp(text, NSMakeRange([platform_range startOffset], [platform_range endOffset] - [platform_range startOffset]));
 	return [text substringWithRange:ns_range];
@@ -1061,7 +1064,7 @@ replaceRange:(UITextRange *)range withText:(NSString *)text
 
 	Platform_IOS_Text_Range *platform_range = (Platform_IOS_Text_Range *)range;
 	NSRange ns_range = NSMakeRange([platform_range startOffset], [platform_range endOffset] - [platform_range startOffset]);
-	NSString *current = _platform_ios_ns_string(_context->text_input_text);
+	NSString *current = _platform_ios_ns_string(view_from(_context->text_input_text));
 	ns_range = _platform_ios_text_input_range_clamp(current, ns_range);
 	U32 selection_start = _platform_ios_utf8_offset_from_utf16_index(current, ns_range.location);
 	U32 selection_end = _platform_ios_utf8_offset_from_utf16_index(current, ns_range.location + ns_range.length);
@@ -1097,7 +1100,7 @@ setSelectedTextRange:(UITextRange *)range
 		return;
 
 	Platform_IOS_Text_Range *platform_range = (Platform_IOS_Text_Range *)range;
-	NSString *text = _platform_ios_ns_string(_context->text_input_text);
+	NSString *text = _platform_ios_ns_string(view_from(_context->text_input_text));
 	NSRange ns_range = _platform_ios_text_input_range_clamp(text, NSMakeRange([platform_range startOffset], [platform_range endOffset] - [platform_range startOffset]));
 	U32 start = _platform_ios_utf8_offset_from_utf16_index(text, ns_range.location);
 	U32 end = _platform_ios_utf8_offset_from_utf16_index(text, ns_range.location + ns_range.length);
@@ -1168,7 +1171,7 @@ beginningOfDocument
 - (UITextPosition *)
 endOfDocument
 {
-	NSString *text = _context != nullptr ? _platform_ios_ns_string(_context->text_input_text) : @"";
+	NSString *text = _context != nullptr ? _platform_ios_ns_string(view_from(_context->text_input_text)) : @"";
 	return [Platform_IOS_Text_Position positionWithOffset:[text length]];
 }
 
@@ -1234,7 +1237,7 @@ characterRangeByExtendingPosition:(UITextPosition *)position inDirection:(UIText
 {
 	if (_context == nullptr || ![position isKindOfClass:[Platform_IOS_Text_Position class]])
 		return nil;
-	NSString *text = _platform_ios_ns_string(_context->text_input_text);
+	NSString *text = _platform_ios_ns_string(view_from(_context->text_input_text));
 	NSUInteger offset = [(Platform_IOS_Text_Position *)position offset];
 	if (direction == UITextLayoutDirectionLeft || direction == UITextLayoutDirectionUp)
 	{
@@ -2045,7 +2048,7 @@ _platform_ios_resource_path(const String &path)
 	if (path.count == 0)
 		return resource_root;
 
-	NSString *relative_path = _platform_ios_ns_string(path);
+	NSString *relative_path = _platform_ios_ns_string(view_from(path));
 	if (relative_path == nil)
 		return nil;
 
@@ -2059,8 +2062,18 @@ _platform_ios_resource_path(const String &path)
 	return [resource_root stringByAppendingPathComponent:standardized_path];
 }
 
+inline static String
+_platform_ios_path_string(String_View path)
+{
+	// An embedded null would make the OS use only the prefix of the path.
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return {};
+
+	return string_from(path, memory::temp_allocator());
+}
+
 inline static bool
-_platform_ios_extension_matches(const String &file_name, const String &extension_filter)
+_platform_ios_extension_matches(String_View file_name, String_View extension_filter)
 {
 	if (extension_filter.count == 0)
 		return true;
@@ -2069,23 +2082,13 @@ _platform_ios_extension_matches(const String &file_name, const String &extension
 	if (extension_position == U64(-1))
 		return false;
 
-	U64 extension_count = file_name.count - extension_position - 1;
-	if (extension_count != extension_filter.count)
-		return false;
-
-	for (U64 i = 0; i < extension_count; ++i)
-	{
-		if (file_name.data[extension_position + 1 + i] != extension_filter.data[i])
-			return false;
-	}
-
-	return true;
+	return view_from(file_name.data + extension_position + 1, file_name.count - extension_position - 1) == extension_filter;
 }
 
 inline static bool
-_platform_ios_path_name_is_valid(const String &name)
+_platform_ios_path_name_is_valid(String_View name)
 {
-	if (string_is_empty(name) || name == "." || name == "..")
+	if (name.count == 0 || name == "." || name == "..")
 		return false;
 
 	for (U64 i = 0; i < name.count; ++i)
@@ -2095,23 +2098,23 @@ _platform_ios_path_name_is_valid(const String &name)
 }
 
 inline static String
-_platform_ios_path_join(const String &directory, const String &name, memory::Allocator *allocator)
+_platform_ios_path_join(String_View directory, String_View name, memory::Allocator *allocator)
 {
-	if (string_is_empty(directory) || string_is_empty(name))
+	if (directory.count == 0 || name.count == 0)
 		return string_init(allocator);
 
-	String result = string_copy(directory, allocator);
-	string_replace(result, '\\', '/');
-	if (result[result.count - 1] != '/')
+	String result = string_with_capacity(directory.count + name.count + 2, allocator);
+	string_append(result, directory);
+	if (result[result.count - 1] != '/' && result[result.count - 1] != '\\')
 		string_append(result, '/');
 	string_append(result, name);
 	return result;
 }
 
 inline static String
-_platform_ios_path_parent(const String &path, memory::Allocator *allocator)
+_platform_ios_path_parent(String_View path, memory::Allocator *allocator)
 {
-	String result = string_copy(path, allocator);
+	String result = string_from(path, allocator);
 	string_replace(result, '\\', '/');
 	while (result.count > 1 && result[result.count - 1] == '/')
 		string_resize(result, result.count - 1);
@@ -2134,7 +2137,7 @@ _platform_ios_path_parent(const String &path, memory::Allocator *allocator)
 }
 
 inline static bool
-_platform_ios_document_access_init(const String &token, Platform_IOS_Document_Access *access)
+_platform_ios_document_access_init(String_View token, Platform_IOS_Document_Access *access)
 {
 	access->url = [Platform_IOS_Document_Token copyURLFromToken:token];
 	if (access->url == nil)
@@ -2306,7 +2309,7 @@ _platform_ios_file_dialog_complete(Platform_IOS_File_Dialog *dialog, NSURL *url)
 @end
 
 inline static bool
-_platform_ios_document_stat(const String &token, struct stat *path_stat)
+_platform_ios_document_stat(String_View token, struct stat *path_stat)
 {
 	Platform_IOS_Document_Access access = {};
 	if (!_platform_ios_document_access_init(token, &access))
@@ -2405,6 +2408,109 @@ _platform_ios_file_descriptor_write(I32 fd, const void *data, U64 size)
 	return (I64)bytes_written;
 }
 
+inline static bool
+_platform_ios_copy_file_data(I32 source, I32 destination)
+{
+	constexpr U64 BUFFER_SIZE = 8 * 1024;
+	char buffer[BUFFER_SIZE];
+	while (true)
+	{
+		I64 bytes_read = _platform_ios_file_descriptor_read(source, buffer, sizeof(buffer));
+		if (bytes_read == 0)
+			return true;
+		if (bytes_read < 0)
+			return false;
+
+		if (_platform_ios_file_descriptor_write(destination, buffer, (U64)bytes_read) != bytes_read)
+			return false;
+	}
+}
+
+inline static bool
+_platform_ios_path_copy_file(const char *from, const char *to)
+{
+	I32 source_file = _platform_ios_file_descriptor_open(from, PLATFORM_FILE_MODE_READ, O_RDONLY);
+	if (source_file == -1)
+		return false;
+	DEFER(validate(::close(source_file) == 0, "[PLATFORM][IOS]: Failed to close copied source file."));
+
+	struct stat source_stat = {};
+	if (::fstat(source_file, &source_stat) != 0 || !S_ISREG(source_stat.st_mode))
+		return false;
+
+	struct stat destination_stat = {};
+	bool destination_existed = ::stat(to, &destination_stat) == 0;
+	if (destination_existed &&
+		source_stat.st_dev == destination_stat.st_dev &&
+		source_stat.st_ino == destination_stat.st_ino)
+		return false;
+
+	I32 destination_file = _platform_ios_file_descriptor_open(to, PLATFORM_FILE_MODE_WRITE, O_WRONLY | O_CREAT | O_TRUNC);
+	if (destination_file == -1)
+		return false;
+	bool copy_succeeded = false;
+	DEFER({
+		validate(::close(destination_file) == 0, "[PLATFORM][IOS]: Failed to close copied destination file.");
+		if (!copy_succeeded && !destination_existed)
+			::unlink(to);
+	});
+
+	copy_succeeded = _platform_ios_copy_file_data(source_file, destination_file);
+	return copy_succeeded;
+}
+
+inline static bool
+_platform_ios_path_stat(String_View path, struct stat *path_stat)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
+		return _platform_ios_document_stat(path, path_stat);
+
+	String path_string = _platform_ios_path_string(path);
+	return path_string.data != nullptr && ::stat(path_string.data, path_stat) == 0;
+}
+
+inline static void
+_platform_ios_path_list_files_recursive(Array<String> &files, const String &directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+{
+	DIR *dir = ::opendir(directory.data);
+	if (dir == nullptr)
+		return;
+	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][IOS]: Failed to close recursive directory."));
+
+	while (true)
+	{
+		errno = 0;
+		struct dirent *entry = ::readdir(dir);
+		if (entry == nullptr)
+		{
+			validate(errno == 0, "[PLATFORM][IOS]: Failed to read recursive directory.");
+			break;
+		}
+
+		const String_View file_name = view_from((const char *)entry->d_name);
+		if (file_name == "." || file_name == "..")
+			continue;
+
+		String child_path = _platform_ios_path_join(view_from(directory), file_name, memory::temp_allocator());
+		if (_platform_ios_directory_entry_is_directory(entry, child_path))
+		{
+			bool excluded = false;
+			for (String_View name : excluded_directories)
+				excluded |= file_name == name;
+
+			if (!excluded)
+				_platform_ios_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
+
+			continue;
+		}
+		if (platform_path_is_file(child_path) && _platform_ios_extension_matches(file_name, extension_filter))
+			array_push(files, string_copy(child_path, allocator));
+	}
+}
+
 inline static I32
 _platform_ios_file_url_open(NSURL *url, Platform_File_Mode mode, I32 flags)
 {
@@ -2449,7 +2555,7 @@ _platform_ios_file_deinit(Platform_IOS_File *file)
 }
 
 Platform_File_Handle
-platform_file_open(const String &path, Platform_File_Mode mode)
+platform_file_open(String_View path, Platform_File_Mode mode)
 {
 	I32 flags = 0;
 	switch (mode)
@@ -2481,7 +2587,13 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 	}
 	else
 	{
-		file->fd = _platform_ios_file_descriptor_open(path.data, mode, flags);
+		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+		DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+		String path_string = _platform_ios_path_string(path);
+		if (path_string.data == nullptr)
+			return PLATFORM_FILE_HANDLE_INVALID;
+		file->fd = _platform_ios_file_descriptor_open(path_string.data, mode, flags);
 	}
 
 	if (file->fd < 0)
@@ -2753,58 +2865,37 @@ platform_stdout_write(const void *data, U64 size, Platform_IO_Cancellation *canc
 }
 
 bool
-platform_path_is_valid(const String &path)
+platform_path_is_valid(String_View path)
 {
-	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
-	{
-		struct stat path_stat = {};
-		return _platform_ios_document_stat(path, &path_stat);
-	}
-
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0;
+	return _platform_ios_path_stat(path, &path_stat);
 }
 
 bool
-platform_path_is_file(const String &path)
+platform_path_is_file(String_View path)
 {
-	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
-	{
-		struct stat path_stat = {};
-		return _platform_ios_document_stat(path, &path_stat) && S_ISREG(path_stat.st_mode);
-	}
-
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
+	return _platform_ios_path_stat(path, &path_stat) && S_ISREG(path_stat.st_mode);
 }
 
 bool
-platform_path_is_directory(const String &path)
+platform_path_is_directory(String_View path)
 {
-	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
-	{
-		struct stat path_stat = {};
-		return _platform_ios_document_stat(path, &path_stat) && S_ISDIR(path_stat.st_mode);
-	}
-
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISDIR(path_stat.st_mode);
+	return _platform_ios_path_stat(path, &path_stat) && S_ISDIR(path_stat.st_mode);
 }
 
 U64
-platform_path_get_file_size(const String &path)
+platform_path_get_file_size(String_View path)
 {
 	struct stat file_stat = {};
-	bool succeeded = string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX) ?
-		_platform_ios_document_stat(path, &file_stat) :
-		::stat(path.data, &file_stat) == 0;
-	if (!succeeded || !S_ISREG(file_stat.st_mode) || file_stat.st_size <= 0)
+	if (!_platform_ios_path_stat(path, &file_stat) || !S_ISREG(file_stat.st_mode) || file_stat.st_size <= 0)
 		return 0;
 	return (U64)file_stat.st_size;
 }
 
 bool
-platform_path_is_absolute(const String &path)
+platform_path_is_absolute(String_View path)
 {
 	return path.count > 0 && path[0] == '/';
 }
@@ -2867,15 +2958,24 @@ platform_path_normalize(String_View path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_absolute(const String &path, memory::Allocator *allocator)
+platform_path_get_absolute(String_View path, memory::Allocator *allocator)
 {
-	if (string_is_empty(path))
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
 		return string_init(allocator);
+
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
-		return string_copy(path, allocator);
+		return string_from(path, allocator);
 
 	char buffer[PATH_MAX] = {};
-	if (::realpath(path.data, buffer))
+	bool resolved = false;
+	{
+		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+		DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+		String path_string = string_from(path, memory::temp_allocator());
+		resolved = ::realpath(path_string.data, buffer) != nullptr;
+	}
+	if (resolved)
 		return string_from(buffer, allocator);
 
 	String result = path.count > 0 && path[0] == '/' ? string_from("/", allocator) : platform_path_get_current_working_directory(allocator);
@@ -2910,15 +3010,18 @@ platform_path_get_absolute(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_directory(const String &path, memory::Allocator *allocator)
+platform_path_get_directory(String_View path, memory::Allocator *allocator)
 {
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 	{
 		struct stat path_stat = {};
 		if (!_platform_ios_document_stat(path, &path_stat))
 			return string_init(allocator);
 		if (S_ISDIR(path_stat.st_mode))
-			return string_copy(path, allocator);
+			return string_from(path, allocator);
 
 		String result = string_init(allocator);
 		{
@@ -2937,7 +3040,7 @@ platform_path_get_directory(const String &path, memory::Allocator *allocator)
 		if (!string_is_empty(result))
 		{
 			Platform_IOS_Document_Access result_access = {};
-			if (_platform_ios_document_access_init(result, &result_access))
+			if (_platform_ios_document_access_init(view_from(result), &result_access))
 			{
 				_platform_ios_document_access_deinit(&result_access);
 				return result;
@@ -2947,12 +3050,9 @@ platform_path_get_directory(const String &path, memory::Allocator *allocator)
 		return string_init(allocator);
 	}
 
-	if (path.count == 0)
-		return string_init(allocator);
-
 	if (platform_path_is_directory(path))
 	{
-		String result = string_copy(path, allocator);
+		String result = string_from(path, allocator);
 		string_replace(result, '\\', '/');
 		return result;
 	}
@@ -2993,9 +3093,16 @@ platform_path_get_cache_directory(memory::Allocator *allocator)
 }
 
 void
-platform_path_set_current_working_directory(const String &path)
+platform_path_set_current_working_directory(String_View path)
 {
-	validate(::chdir(path.data) == 0, "[PLATFORM][IOS]: Failed to set current working directory.");
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_ios_path_string(path);
+	if (path_string.data == nullptr)
+		return;
+
+	validate(::chdir(path_string.data) == 0, "[PLATFORM][IOS]: Failed to set current working directory.");
 }
 
 String
@@ -3026,9 +3133,9 @@ platform_path_get_current_module_path(memory::Allocator *allocator)
 }
 
 String
-platform_path_get_file_name(const String &path, memory::Allocator *allocator)
+platform_path_get_file_name(String_View path, memory::Allocator *allocator)
 {
-	if (string_is_empty(path))
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
 		return string_init(allocator);
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 	{
@@ -3062,7 +3169,7 @@ platform_set_current_directory()
 }
 
 String
-platform_path_read_file(const String &path, memory::Allocator *allocator)
+platform_path_read_file(String_View path, memory::Allocator *allocator)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
@@ -3086,7 +3193,7 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 }
 
 U64
-platform_path_write_file(const String &path, Memory_Block block)
+platform_path_write_file(String_View path, Memory_Block block)
 {
 	validate(block.data != nullptr || block.size == 0, "[PLATFORM][IOS]: Cannot write a non-empty file from null data.");
 	if (block.data == nullptr && block.size > 0)
@@ -3099,60 +3206,19 @@ platform_path_write_file(const String &path, Memory_Block block)
 	return platform_file_write(file, block.data, block.size);
 }
 
-inline static bool
-_platform_ios_path_copy_file(const char *from, const char *to)
-{
-	I32 source_file = _platform_ios_file_descriptor_open(from, PLATFORM_FILE_MODE_READ, O_RDONLY);
-	if (source_file == -1)
-		return false;
-	DEFER(validate(::close(source_file) == 0, "[PLATFORM][IOS]: Failed to close copied source file."));
-
-	struct stat source_stat = {};
-	if (::fstat(source_file, &source_stat) != 0 || !S_ISREG(source_stat.st_mode))
-		return false;
-
-	struct stat destination_stat = {};
-	bool destination_existed = ::stat(to, &destination_stat) == 0;
-	if (destination_existed &&
-		source_stat.st_dev == destination_stat.st_dev &&
-		source_stat.st_ino == destination_stat.st_ino)
-		return false;
-
-	I32 destination_file = _platform_ios_file_descriptor_open(to, PLATFORM_FILE_MODE_WRITE, O_WRONLY | O_CREAT | O_TRUNC);
-	if (destination_file == -1)
-		return false;
-	bool copy_succeeded = false;
-	DEFER({
-		validate(::close(destination_file) == 0, "[PLATFORM][IOS]: Failed to close copied destination file.");
-		if (!copy_succeeded && !destination_existed)
-			::unlink(to);
-	});
-
-	char buffer[8192];
-	while (true)
-	{
-		I64 bytes_read = _platform_ios_file_descriptor_read(source_file, buffer, sizeof(buffer));
-		if (bytes_read == 0)
-		{
-			copy_succeeded = true;
-			return true;
-		}
-		if (bytes_read < 0)
-			return false;
-
-		I64 bytes_written = _platform_ios_file_descriptor_write(destination_file, buffer, (U64)bytes_read);
-		if (bytes_written != bytes_read)
-			return false;
-	}
-}
-
 bool
-platform_path_copy_file(const String &from, const String &to)
+platform_path_copy_file(String_View from, String_View to)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(from, '\0') != U64_MAX || string_find_first_of(to, '\0') != U64_MAX)
+		return false;
+
 	bool from_token = string_starts_with(from, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX);
 	bool to_token = string_starts_with(to, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX);
 	if (!from_token && !to_token)
-		return _platform_ios_path_copy_file(from.data, to.data);
+		return _platform_ios_path_copy_file(string_from(from, memory::temp_allocator()).data, string_from(to, memory::temp_allocator()).data);
 
 	Platform_IOS_Document_Access from_access = {};
 	Platform_IOS_Document_Access to_access = {};
@@ -3191,16 +3257,24 @@ platform_path_copy_file(const String &from, const String &to)
 }
 
 bool
-platform_path_replace_file(const String &source, const String &destination)
+platform_path_replace_file(String_View source, String_View destination)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String source_string = _platform_ios_path_string(source);
+	String destination_string = _platform_ios_path_string(destination);
+	if (source_string.data == nullptr || destination_string.data == nullptr)
+		return false;
+
 	if (string_starts_with(source, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX) || string_starts_with(destination, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return false;
 
-	return ::rename(source.data, destination.data) == 0;
+	return ::rename(source_string.data, destination_string.data) == 0;
 }
 
 bool
-platform_path_delete_file(const String &path)
+platform_path_delete_file(String_View path)
 {
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 	{
@@ -3230,18 +3304,22 @@ platform_path_delete_file(const String &path)
 		return deleted;
 	}
 
-	return ::unlink(path.data) == 0;
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_ios_path_string(path);
+	return path_string.data != nullptr && ::unlink(path_string.data) == 0;
 }
 
 inline static void
-_platform_ios_document_list_file(Array<String> &files, NSURL *file_url, const String &extension_filter, memory::Allocator *allocator)
+_platform_ios_document_list_file(Array<String> &files, NSURL *file_url, String_View extension_filter, memory::Allocator *allocator)
 {
 	NSNumber *is_regular_file = nil;
 	if (![file_url getResourceValue:&is_regular_file forKey:NSURLIsRegularFileKey error:nil] || ![is_regular_file boolValue])
 		return;
 
 	const char *file_name_data = [[file_url lastPathComponent] UTF8String];
-	if (file_name_data == nullptr || !_platform_ios_extension_matches(string_literal(file_name_data), extension_filter))
+	if (file_name_data == nullptr || !_platform_ios_extension_matches(view_from(file_name_data), extension_filter))
 		return;
 
 	String file_token = _platform_ios_document_token_from_url(file_url, allocator);
@@ -3252,7 +3330,7 @@ _platform_ios_document_list_file(Array<String> &files, NSURL *file_url, const St
 }
 
 inline static Array<String>
-_platform_ios_document_list_files(const String &directory, const String &extension_filter, bool recursive, View<const String_View> excluded_directories, memory::Allocator *allocator)
+_platform_ios_document_list_files(String_View directory, String_View extension_filter, bool recursive, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
 	Array<String> files = array_init<String>(allocator);
 	Platform_IOS_Document_Access access = {};
@@ -3261,7 +3339,6 @@ _platform_ios_document_list_files(const String &directory, const String &extensi
 	DEFER(_platform_ios_document_access_deinit(&access));
 
 	Array<String> *files_ref = &files;
-	const String *extension_filter_ref = &extension_filter;
 	__block bool succeeded = false;
 	@autoreleasepool
 	{
@@ -3278,7 +3355,7 @@ _platform_ios_document_list_files(const String &directory, const String &extensi
 					return;
 
 				for (NSURL *child_url in children)
-					_platform_ios_document_list_file(*files_ref, child_url, *extension_filter_ref, allocator);
+					_platform_ios_document_list_file(*files_ref, child_url, extension_filter, allocator);
 				succeeded = true;
 				return;
 			}
@@ -3312,7 +3389,7 @@ _platform_ios_document_list_files(const String &directory, const String &extensi
 					}
 					continue;
 				}
-				_platform_ios_document_list_file(*files_ref, child_url, *extension_filter_ref, allocator);
+				_platform_ios_document_list_file(*files_ref, child_url, extension_filter, allocator);
 			}
 			succeeded = enumeration_succeeded;
 		}];
@@ -3332,16 +3409,19 @@ _platform_ios_document_list_files(const String &directory, const String &extensi
 }
 
 Array<String>
-platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator)
+platform_path_list_files(String_View directory, String_View extension_filter, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return _platform_ios_document_list_files(directory, extension_filter, false, {}, allocator);
 
 	Array<String> files = array_init<String>(allocator);
-	if (!platform_path_is_directory(directory))
-		return files;
-
-	DIR *dir = ::opendir(directory.data);
+	DIR *dir = ::opendir(string_from(directory, memory::temp_allocator()).data);
 	if (dir == nullptr)
 		return files;
 	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][IOS]: Failed to close directory."));
@@ -3356,7 +3436,7 @@ platform_path_list_files(const String &directory, const String &extension_filter
 			break;
 		}
 
-		String file_name = string_literal(entry->d_name);
+		String_View file_name = view_from((const char *)entry->d_name);
 		if (file_name == "." || file_name == "..")
 			continue;
 
@@ -3364,64 +3444,30 @@ platform_path_list_files(const String &directory, const String &extension_filter
 		if (_platform_ios_directory_entry_is_directory(entry, child_path) || !platform_path_is_file(child_path))
 			continue;
 		if (_platform_ios_extension_matches(file_name, extension_filter))
-			array_push(files, string_copy(file_name, allocator));
+			array_push(files, string_from(file_name, allocator));
 	}
 	return files;
 }
 
-inline static void
-_platform_ios_path_list_files_recursive(Array<String> &files, const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
-{
-	DIR *dir = ::opendir(directory.data);
-	if (dir == nullptr)
-		return;
-	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][IOS]: Failed to close recursive directory."));
-
-	while (true)
-	{
-		errno = 0;
-		struct dirent *entry = ::readdir(dir);
-		if (entry == nullptr)
-		{
-			validate(errno == 0, "[PLATFORM][IOS]: Failed to read recursive directory.");
-			break;
-		}
-
-		const String file_name = string_literal(entry->d_name);
-		if (file_name == "." || file_name == "..")
-			continue;
-
-		String child_path = _platform_ios_path_join(directory, file_name, memory::temp_allocator());
-		if (_platform_ios_directory_entry_is_directory(entry, child_path))
-		{
-			bool excluded = false;
-			for (String_View name : excluded_directories)
-				excluded |= view_from(file_name) == name;
-
-			if (!excluded)
-				_platform_ios_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
-
-			continue;
-		}
-		if (platform_path_is_file(child_path) && _platform_ios_extension_matches(file_name, extension_filter))
-			array_push(files, string_copy(child_path, allocator));
-	}
-}
-
 Array<String>
-platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+platform_path_list_files_recursive(String_View directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return _platform_ios_document_list_files(directory, extension_filter, true, excluded_directories, allocator);
 
 	Array<String> files = array_init<String>(allocator);
-	if (platform_path_is_directory(directory))
-		_platform_ios_path_list_files_recursive(files, directory, extension_filter, excluded_directories, allocator);
+	_platform_ios_path_list_files_recursive(files, string_from(directory, memory::temp_allocator()), extension_filter, excluded_directories, allocator);
 	return files;
 }
 
 inline static String
-_platform_ios_document_create(const String &directory, const String &name, bool create_directory, memory::Allocator *allocator)
+_platform_ios_document_create(String_View directory, String_View name, bool create_directory, memory::Allocator *allocator)
 {
 	String result = string_init(allocator);
 	Platform_IOS_Document_Access access = {};
@@ -3496,7 +3542,7 @@ _platform_ios_document_create(const String &directory, const String &name, bool 
 }
 
 inline static String
-_platform_ios_document_rename(const String &path, const String &name, memory::Allocator *allocator)
+_platform_ios_document_rename(String_View path, String_View name, memory::Allocator *allocator)
 {
 	String result = string_init(allocator);
 	Platform_IOS_Document_Access access = {};
@@ -3514,7 +3560,7 @@ _platform_ios_document_rename(const String &path, const String &name, memory::Al
 		if ([[access.url lastPathComponent] isEqualToString:name_string])
 		{
 			string_deinit(result);
-			return string_copy(path, allocator);
+			return string_from(path, allocator);
 		}
 		NSURL *destination_url = [[access.url URLByDeletingLastPathComponent] URLByAppendingPathComponent:name_string];
 		if (destination_url == nil)
@@ -3555,7 +3601,7 @@ _platform_ios_document_rename(const String &path, const String &name, memory::Al
 }
 
 inline static String
-_platform_ios_document_move(const String &path, const String &directory, memory::Allocator *allocator)
+_platform_ios_document_move(String_View path, String_View directory, memory::Allocator *allocator)
 {
 	String result = string_init(allocator);
 	bool path_token = string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX);
@@ -3585,7 +3631,7 @@ _platform_ios_document_move(const String &path, const String &directory, memory:
 		{
 			string_deinit(result);
 			if (directory_token)
-				return path_token ? string_copy(path, allocator) : _platform_ios_document_token_from_url(source_url, allocator);
+				return path_token ? string_from(path, allocator) : _platform_ios_document_token_from_url(source_url, allocator);
 			return _platform_ios_copy_path([source_url path], false, allocator);
 		}
 
@@ -3626,9 +3672,9 @@ _platform_ios_document_move(const String &path, const String &directory, memory:
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
+platform_path_create_file(String_View directory, String_View name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
-	if (!_platform_ios_path_name_is_valid(name))
+	if (!_platform_ios_path_name_is_valid(name) || string_find_first_of(directory, '\0') != U64_MAX)
 		return string_init(allocator);
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 	{
@@ -3664,9 +3710,9 @@ platform_path_create_file(const String &directory, const String &name, Platform_
 }
 
 String
-platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_directory(String_View directory, String_View name, memory::Allocator *allocator)
 {
-	if (!_platform_ios_path_name_is_valid(name))
+	if (!_platform_ios_path_name_is_valid(name) || string_find_first_of(directory, '\0') != U64_MAX)
 		return string_init(allocator);
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return _platform_ios_document_create(directory, name, true, allocator);
@@ -3691,13 +3737,10 @@ platform_path_delete_directory(String_View path, bool recursive)
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
-	if (path.count == 0)
+	String directory = _platform_ios_path_string(path);
+	if (directory.count == 0)
 		return false;
-	for (char c : path)
-		if (c == '\0')
-			return false;
 
-	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
 	if (string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return false;
 	while (directory.count > 1 && directory[directory.count - 1] == '/')
@@ -3757,8 +3800,11 @@ platform_path_delete_directory(String_View path, bool recursive)
 }
 
 String
-platform_path_rename(const String &path, const String &name, memory::Allocator *allocator)
+platform_path_rename(String_View path, String_View name, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
 	if (!_platform_ios_path_name_is_valid(name))
 		return string_init(allocator);
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
@@ -3767,11 +3813,11 @@ platform_path_rename(const String &path, const String &name, memory::Allocator *
 		return string_init(allocator);
 
 	String directory = _platform_ios_path_parent(path, memory::temp_allocator());
-	String result = _platform_ios_path_join(directory, name, allocator);
+	String result = _platform_ios_path_join(view_from(directory), name, allocator);
 	if (string_is_empty(result))
 		return result;
 
-	if (::rename(path.data, result.data) != 0)
+	if (::rename(string_from(path, memory::temp_allocator()).data, result.data) != 0)
 	{
 		string_deinit(result);
 		return string_init(allocator);
@@ -3780,37 +3826,60 @@ platform_path_rename(const String &path, const String &name, memory::Allocator *
 }
 
 String
-platform_path_move(const String &path, const String &directory, memory::Allocator *allocator)
+platform_path_move(String_View path, String_View directory, memory::Allocator *allocator)
 {
+	constexpr auto move_file = [](const char *source, String_View directory, const char *destination) -> bool {
+		struct stat info = {};
+		if (::stat(source, &info) != 0 || !S_ISREG(info.st_mode))
+			return false;
+
+		I32 source_file = _platform_ios_file_descriptor_open(source, PLATFORM_FILE_MODE_READ, O_RDONLY);
+		if (source_file == -1)
+			return false;
+		DEFER(::close(source_file));
+
+		//
+		// Copy beside the destination so a failed write leaves the old file intact.
+		//
+		String temporary = _platform_ios_path_join(directory, view_from(".core-move-XXXXXX"), memory::temp_allocator());
+		I32 temporary_file = ::mkstemp(temporary.data);
+		if (temporary_file == -1)
+			return false;
+
+		bool copied = _platform_ios_copy_file_data(source_file, temporary_file);
+		if (copied)
+			copied = ::fchmod(temporary_file, info.st_mode & S_IRWXU) == 0;
+
+		if (::close(temporary_file) != 0 || !copied || ::rename(temporary.data, destination) != 0)
+		{
+			::unlink(temporary.data);
+			return false;
+		}
+		return ::unlink(source) == 0;
+	};
+
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
 	if (!platform_path_is_valid(path) || !platform_path_is_directory(directory))
 		return string_init(allocator);
 	if (string_starts_with(path, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX) || string_starts_with(directory, PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX))
 		return _platform_ios_document_move(path, directory, allocator);
 
-	String normalized_path = string_copy(path, memory::temp_allocator());
-	string_replace(normalized_path, '\\', '/');
-	while (normalized_path.count > 1 && normalized_path[normalized_path.count - 1] == '/')
-		string_resize(normalized_path, normalized_path.count - 1);
+	String path_string = string_from(path, memory::temp_allocator());
+	while (path.count > 1 && path[path.count - 1] == '/')
+		--path.count;
 
-	String name = platform_path_get_file_name(normalized_path, memory::temp_allocator());
-	String result = _platform_ios_path_join(directory, name, allocator);
-	if (string_is_empty(result))
+	String name = platform_path_get_file_name(path, memory::temp_allocator());
+	String result = _platform_ios_path_join(directory, view_from(name), allocator);
+	if (result.count == 0)
 		return result;
 
-	if (::rename(path.data, result.data) == 0)
+	if (::rename(path_string.data, result.data) == 0)
 		return result;
-	if (errno != EXDEV || !platform_path_is_file(path))
-	{
-		string_deinit(result);
-		return string_init(allocator);
-	}
-
-	bool destination_existed = platform_path_is_valid(result);
-	if (platform_path_copy_file(path, result) && platform_path_delete_file(path))
+	if (errno == EXDEV && move_file(path_string.data, directory, result.data))
 		return result;
 
-	if (!destination_existed && platform_path_is_file(result))
-		platform_path_delete_file(result);
 	string_deinit(result);
 	return string_init(allocator);
 }
@@ -3877,7 +3946,7 @@ platform_resource_list_files(const String &directory, const String &extension_fi
 				continue;
 
 			String file_name = string_literal(file_name_data);
-			if (_platform_ios_extension_matches(file_name, extension_filter))
+			if (_platform_ios_extension_matches(view_from(file_name), view_from(extension_filter)))
 				array_push(files, string_copy(file_name, allocator));
 		}
 	}
@@ -3933,7 +4002,7 @@ _platform_ios_file_dialog_run(
 				break;
 			case PLATFORM_IOS_FILE_DIALOG_MODE_EXPORT:
 			{
-				NSString *path = _platform_ios_ns_string(export_path);
+				NSString *path = _platform_ios_ns_string(view_from(export_path));
 				if (path != nil)
 					export_url = [[NSURL alloc] initFileURLWithPath:path isDirectory:NO];
 				break;
@@ -4037,17 +4106,17 @@ platform_file_dialog_save(Platform_Window &window, const String &suggested_name,
 		return false;
 
 	String name = string_is_empty(suggested_name) ? string_literal("Untitled") : suggested_name;
-	bool name_valid = _platform_ios_path_name_is_valid(name);
+	bool name_valid = _platform_ios_path_name_is_valid(view_from(name));
 	validate(name_valid, "[PLATFORM][IOS]: File save suggested name must be a valid filename.");
 	if (!name_valid)
 		return false;
 
 	String temp_directory = platform_path_get_temp_directory(memory::temp_allocator());
-	String staging_directory = _platform_ios_path_join(temp_directory, string_literal("core-save-XXXXXX"), memory::temp_allocator());
+	String staging_directory = _platform_ios_path_join(view_from(temp_directory), view_from("core-save-XXXXXX"), memory::temp_allocator());
 	if (string_is_empty(staging_directory) || ::mkdtemp(staging_directory.data) == nullptr)
 		return false;
 
-	String staging_path = _platform_ios_path_join(staging_directory, name, memory::temp_allocator());
+	String staging_path = _platform_ios_path_join(view_from(staging_directory), view_from(name), memory::temp_allocator());
 	DEFER({
 		bool file_removed = ::unlink(staging_path.data) == 0;
 		if (!file_removed)

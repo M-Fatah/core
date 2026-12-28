@@ -1214,6 +1214,131 @@ TESTER_TEST("[CORE]: Scheduler Parallel For")
 	platform_mutex_deinit(mutex);
 }
 
+TESTER_TEST("[CORE]: Scheduler Nested Parallel For")
+{
+	struct Context
+	{
+		Scheduler *scheduler;
+		U32 chunks_run;
+		U32 tasks_run;
+		U32 tasks_run_before_return;
+	};
+
+	constexpr auto submit = +[](Context *context) {
+		scheduler_submit(context->scheduler, Scheduler_Task {
+			.function = +[](void *data) {
+				++((Context *)data)->tasks_run;
+			},
+			.data = context
+		});
+	};
+
+	Scheduler *scheduler = scheduler_init(Scheduler_Desc {.worker_count = 1});
+	DEFER(scheduler_deinit(scheduler));
+
+	Context context = {.scheduler = scheduler};
+	scheduler_submit(scheduler, Scheduler_Task {
+		.function = +[](void *data) {
+			Context *context = (Context *)data;
+
+			// Queue unrelated work before and during the loop. It must wait for the caller to return.
+			submit(context);
+			scheduler_parallel_for(context->scheduler, Scheduler_Parallel_For_Desc {
+				.count = 2,
+				.chunk_size = 1,
+				.function = +[](U32, U32, void *data) {
+					Context *context = (Context *)data;
+					submit(context);
+					scheduler_parallel_for(context->scheduler, Scheduler_Parallel_For_Desc {
+						.count = 2,
+						.chunk_size = 1,
+						.function = +[](U32, U32, void *data) {
+							++((Context *)data)->chunks_run;
+						},
+						.data = context
+					});
+				},
+				.data = context
+			});
+			context->tasks_run_before_return = context->tasks_run;
+		},
+		.data = &context
+	});
+	scheduler_wait_all(scheduler);
+
+	TESTER_CHECK(context.chunks_run == 4);
+	TESTER_CHECK(context.tasks_run_before_return == 0);
+	TESTER_CHECK(context.tasks_run == 3);
+}
+
+TESTER_TEST("[CORE]: Scheduler Steals From Replacement Worker")
+{
+	struct Context
+	{
+		Scheduler *scheduler;
+		Platform_Semaphore *release;
+		Platform_Semaphore *stolen;
+		U32 workers[2];
+	};
+
+	Context context = {
+		.scheduler = scheduler_init(Scheduler_Desc {.worker_count = 1, .replacement_worker_count = 1}),
+		.release = platform_semaphore_init(),
+		.stolen = platform_semaphore_init(),
+		.workers = {U32_MAX, U32_MAX}
+	};
+	DEFER({
+		scheduler_deinit(context.scheduler);
+		platform_semaphore_deinit(context.stolen);
+		platform_semaphore_deinit(context.release);
+	});
+
+	Scheduler_Task tasks[] = {
+		{
+			.function = +[](void *data) {
+				Context *context = (Context *)data;
+				scheduler_worker_block_ahead(context->scheduler);
+				platform_semaphore_wait(context->release);
+				scheduler_worker_block_clear(context->scheduler);
+			},
+			.data = &context
+		},
+		{
+			.function = +[](void *data) {
+				Context *context = (Context *)data;
+				scheduler_parallel_for(context->scheduler, Scheduler_Parallel_For_Desc {
+					.count = (U32)count_of(context->workers),
+					.chunk_size = 1,
+					.function = +[](U32 begin, U32, void *data) {
+						Context *context = (Context *)data;
+						U32 worker = scheduler_get_current_worker_index(context->scheduler);
+						context->workers[begin] = worker;
+
+						// The primary must steal the second chunk after it deactivates the replacement.
+						if (worker == 0)
+						{
+							platform_semaphore_signal(context->stolen);
+						}
+						else
+						{
+							platform_semaphore_signal(context->release);
+							platform_semaphore_wait(context->stolen);
+						}
+					},
+					.data = context
+				});
+			},
+			.data = &context
+		}
+	};
+
+	scheduler_submit(context.scheduler, view_from(tasks));
+	scheduler_wait_all(context.scheduler);
+	TESTER_CHECK(context.workers[0] == 1);
+	TESTER_CHECK(context.workers[1] == 0);
+	TESTER_CHECK(scheduler_get_stats(context.scheduler).active_replacement_worker_count == 0);
+}
+
 TESTER_TEST("[CORE]: Scheduler Parallel For Auto Chunk Size")
 {
 	constexpr U32 ITEM_COUNT = 257;
