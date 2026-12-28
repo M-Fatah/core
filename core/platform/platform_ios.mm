@@ -291,7 +291,7 @@ inline static constexpr const char *PLATFORM_IOS_DOCUMENT_TOKEN_PREFIX = "core-d
 		return nil;
 	}
 
-	String canonical_token = [self encodeBookmarkData:bookmark_data allocator:memory::temp_allocator()];
+	const String canonical_token = [self encodeBookmarkData:bookmark_data allocator:memory::temp_allocator()];
 	if (view_from(canonical_token) != token)
 	{
 		[bookmark_data release];
