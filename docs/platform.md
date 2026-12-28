@@ -158,6 +158,8 @@ platform_callstack_resolve(callstack, frames, frame_count);
 
 ## Path Utilities
 
+Paths passed as `String_View` use exactly the supplied bytes. The view can end inside a larger buffer. File operations reject embedded nulls and provide a terminator to the operating system. The `String` and C string overloads forward to the `String_View` implementation for each platform.
+
 ```cpp
 bool valid = platform_path_is_valid("assets/textures");
 bool is_file = platform_path_is_file("assets/albedo.png");
@@ -205,7 +207,9 @@ Array<String> pngs = platform_path_list_files_recursive(folder, "png", {}, memor
 
 `platform_path_list_files_recursive` accepts an optional third argument, `View<const String_View> excluded_directories`, followed by the result allocator. Each name excludes matching child directories and their descendants before traversal, at any depth. The starting directory is always visited. Names match whole directory components, ignoring ASCII case on Windows and matching case on other platforms, including document providers. The borrowed names need not be null-terminated and remain valid for the call. An empty view preserves ordinary recursive listing.
 
-`platform_path_create_file` and `platform_path_create_directory` create a child inside the supplied directory. `platform_path_rename` keeps the item in its current directory and changes only its name. `platform_path_move` moves the item into the supplied destination directory and keeps the current name. File copy replaces an existing destination; file deletion does not delete directories.
+`platform_path_create_file` and `platform_path_create_directory` create a child inside the supplied directory. `platform_path_rename` keeps the item in its current directory and changes only its name. Directory paths can end with a separator. `platform_path_move` moves the item into the supplied destination directory and keeps the current name. File copy replaces an existing destination. File deletion does not delete directories.
+
+When a move crosses filesystems on Linux, macOS, Android or iOS, Core copies a regular file to a temporary file in the destination directory. It replaces the destination only after the copy completes and the file closes successfully. If removing the source then fails, the move returns an empty string and both copies remain. Document providers handle their own moves.
 
 Ordinary files use `PLATFORM_FILE_PERMISSION_DEFAULT`. Pass `PLATFORM_FILE_PERMISSION_EXECUTE` before the allocator to request execute permission when creating a new file.
 

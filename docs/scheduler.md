@@ -36,7 +36,7 @@ All `Scheduler_Group` objects created from the scheduler must be deinitialized b
 
 `worker_count` must be greater than 0.
 
-`replacement_worker_count` is optional standby worker count for blocking replacement. Replacement workers are owned by the scheduler, but they only execute work while workers counted by `worker_count` have active blocking markers from `scheduler_worker_block_ahead`. Leave it as `0` when all scheduler tasks are expected to stay CPU-bound.
+`replacement_worker_count` sets the number of standby workers. A blocking marker activates a replacement when one is available. When the marker is cleared, a replacement can finish its current task and any nested parallel loops before going back to sleep. Leave the count at `0` for CPU-bound work.
 
 `initial_task_queue_capacity` is optional. When greater than 0, the scheduler distributes that capacity across worker task queues during initialization so normal task submission can avoid the first queue allocation.
 
@@ -116,7 +116,7 @@ scheduler_submit(scheduler, Scheduler_Task {
 scheduler_wait_all(scheduler);
 ```
 
-Submitted tasks are distributed round-robin across the `worker_count` worker queues. Workers take tasks from the front of their own queue first. When their own queue is empty, they steal from the back of another `worker_count` worker queue. Replacement workers do not receive direct submissions; when active, they only steal from those queues. Tasks execute outside the scheduler mutex.
+`scheduler_submit` distributes tasks round-robin across the primary worker queues. Workers take tasks from the front of their own queue. When it is empty, they can steal from the back of any other queue, including a replacement worker's queue. Tasks execute outside the scheduler mutex.
 
 Task data must remain valid until the task has executed.
 
@@ -175,6 +175,10 @@ scheduler_parallel_for(scheduler, Scheduler_Parallel_For_Desc {
 ```
 
 `scheduler_parallel_for` splits `[0, count)` into half-open chunk ranges and submits one task per chunk. It waits for all chunks before returning.
+
+When a worker calls `scheduler_parallel_for` on its own scheduler, it puts the chunks at the front of its queue in iteration order. The caller runs only chunks from that loop and waits for other workers to finish any chunks they stole. This keeps unrelated tasks from re-entering the caller.
+
+Each chunk must be able to finish even if the scheduler runs the loop on a single worker. A chunk that waits for another chunk or an unrelated queued task to signal it can deadlock. Finish any work the loop depends on before starting it.
 
 `chunk_size` controls task granularity. Smaller chunks can balance uneven work better, while larger chunks reduce scheduling overhead. Leave it as `0` to let the scheduler choose a chunk size from `worker_count`.
 

@@ -227,31 +227,147 @@ _platform_clipboard_media_type_exists(const Array<String> &media_types, const St
 	return false;
 }
 
+inline static bool
+_platform_linux_copy_file_data(I32 source, I32 destination)
+{
+	constexpr U64 BUFFER_SIZE = 8 * 1024;
+	char buffer[BUFFER_SIZE];
+	while (true)
+	{
+		I64 bytes_read = ::read(source, buffer, sizeof(buffer));
+		if (bytes_read == 0)
+			return true;
+		if (bytes_read < 0)
+			return false;
+
+		if (::write(destination, buffer, (U64)bytes_read) != bytes_read)
+			return false;
+	}
+}
+
+inline static String
+_platform_linux_path_string(String_View path)
+{
+	// An embedded null would make the OS use only the prefix of the path.
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return {};
+
+	return string_from(path, memory::temp_allocator());
+}
+
+inline static bool
+_platform_linux_path_stat(String_View path, struct stat *path_stat)
+{
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	return path_string.data != nullptr && ::stat(path_string.data, path_stat) == 0;
+}
+
+inline static bool
+_platform_linux_extension_matches(String_View file_name, String_View extension_filter)
+{
+	if (extension_filter.count == 0)
+		return true;
+
+	U64 extension_position = string_find_last_of(file_name, '.');
+	if (extension_position == U64(-1))
+		return false;
+
+	return view_from(file_name.data + extension_position + 1, file_name.count - extension_position - 1) == extension_filter;
+}
+
+inline static String
+_platform_linux_path_join(String_View directory, String_View name, memory::Allocator *allocator)
+{
+	if (directory.count == 0 || name.count == 0)
+		return string_init(allocator);
+
+	String result = string_with_capacity(directory.count + name.count + 2, allocator);
+	string_append(result, directory);
+	if (result[result.count - 1] != '/' && result[result.count - 1] != '\\')
+		string_append(result, '/');
+	string_append(result, name);
+	string_replace(result, '\\', '/');
+	return result;
+}
+
+inline static String
+_platform_linux_path_parent(String_View path, memory::Allocator *allocator)
+{
+	String result = string_from(path, allocator);
+	string_replace(result, '\\', '/');
+
+	U64 slash = string_find_last_of(result, '/');
+	if (slash == U64_MAX)
+	{
+		string_clear(result);
+		string_append(result, '.');
+	}
+	else
+	{
+		string_resize(result, u64_max(1, slash));
+	}
+	return result;
+}
+
+inline static void
+_platform_linux_path_list_files_recursive(Array<String> &files, const String &directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+{
+	DIR *dir = ::opendir(directory.data);
+	if (!dir)
+		return;
+	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][LINUX]: Failed to close recursive directory."););
+
+	struct dirent *entry = nullptr;
+	while ((entry = ::readdir(dir)) != nullptr)
+	{
+		const String_View file_name = view_from((const char *)entry->d_name);
+		if (file_name == "." || file_name == "..")
+			continue;
+
+		String child_path = _platform_linux_path_join(view_from(directory), file_name, memory::temp_allocator());
+		if (platform_path_is_directory(child_path))
+		{
+			bool excluded = false;
+			for (String_View name : excluded_directories)
+				excluded |= file_name == name;
+			if (!excluded)
+				_platform_linux_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
+			continue;
+		}
+
+		if (_platform_linux_extension_matches(file_name, extension_filter))
+			array_push(files, string_copy(child_path, allocator));
+	}
+}
+
 // API.
 // C++.
 bool
-platform_path_is_valid(const String &path)
+platform_path_is_valid(String_View path)
 {
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0;
+	return _platform_linux_path_stat(path, &path_stat);
 }
 
 bool
-platform_path_is_file(const String &path)
+platform_path_is_file(String_View path)
 {
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISREG(path_stat.st_mode);
+	return _platform_linux_path_stat(path, &path_stat) && S_ISREG(path_stat.st_mode);
 }
 
 bool
-platform_path_is_directory(const String &path)
+platform_path_is_directory(String_View path)
 {
 	struct stat path_stat = {};
-	return ::stat(path.data, &path_stat) == 0 && S_ISDIR(path_stat.st_mode);
+	return _platform_linux_path_stat(path, &path_stat) && S_ISDIR(path_stat.st_mode);
 }
 
 bool
-platform_path_is_absolute(const String &path)
+platform_path_is_absolute(String_View path)
 {
 	return path.count > 0 && path[0] == '/';
 }
@@ -314,10 +430,21 @@ platform_path_normalize(String_View path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_absolute(const String &path, memory::Allocator *allocator)
+platform_path_get_absolute(String_View path, memory::Allocator *allocator)
 {
+	if (string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	char buffer[PATH_MAX] = {};
-	if (::realpath(path.data, buffer))
+	bool resolved = false;
+	{
+		memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+		DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+		String path_string = string_from(path, memory::temp_allocator());
+		resolved = ::realpath(path_string.data, buffer) != nullptr;
+	}
+	if (resolved)
 		return string_from(buffer, allocator);
 
 	String result = path.count > 0 && path[0] == '/' ? string_from("/", allocator) : platform_path_get_current_working_directory(allocator);
@@ -352,28 +479,18 @@ platform_path_get_absolute(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_get_directory(const String &path, memory::Allocator *allocator)
+platform_path_get_directory(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
-		return string_literal("");
-
-	String path_directory = string_copy(path, allocator);
-	string_replace(path_directory, '\\', '/');
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
+		return string_init(allocator);
 
 	if (platform_path_is_directory(path))
-		return path_directory;
-
-	U64 path_directory_length = string_find_last_of(path_directory, '/');
-	if (path_directory_length == U64(-1))
 	{
-		string_clear(path_directory);
-		string_append(path_directory, '.');
+		String result = string_from(path, allocator);
+		string_replace(result, '\\', '/');
+		return result;
 	}
-	else
-	{
-		string_resize(path_directory, u64_max(1, path_directory_length));
-	}
-	return path_directory;
+	return _platform_linux_path_parent(path, allocator);
 }
 
 String
@@ -570,9 +687,16 @@ platform_environment_variable_get(const String &name, memory::Allocator *allocat
 }
 
 void
-platform_path_set_current_working_directory(const String &path)
+platform_path_set_current_working_directory(String_View path)
 {
-	validate(::chdir(path.data) == 0);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	if (path_string.data == nullptr)
+		return;
+
+	validate(::chdir(path_string.data) == 0);
 }
 
 String
@@ -609,9 +733,9 @@ platform_path_get_current_module_path(memory::Allocator *allocator)
 }
 
 String
-platform_path_get_file_name(const String &path, memory::Allocator *allocator)
+platform_path_get_file_name(String_View path, memory::Allocator *allocator)
 {
-	if (path.count == 0)
+	if (path.count == 0 || string_find_first_of(path, '\0') != U64_MAX)
 		return string_init(allocator);
 
 	U64 slash = string_find_last_of(path, '/');
@@ -621,7 +745,7 @@ platform_path_get_file_name(const String &path, memory::Allocator *allocator)
 }
 
 String
-platform_path_read_file(const String &path, memory::Allocator *allocator)
+platform_path_read_file(String_View path, memory::Allocator *allocator)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_READ);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
@@ -650,7 +774,7 @@ platform_path_read_file(const String &path, memory::Allocator *allocator)
 }
 
 U64
-platform_path_write_file(const String &path, Memory_Block block)
+platform_path_write_file(String_View path, Memory_Block block)
 {
 	Platform_File_Handle file = platform_file_open(path, PLATFORM_FILE_MODE_WRITE);
 	if (file == PLATFORM_FILE_HANDLE_INVALID)
@@ -660,70 +784,19 @@ platform_path_write_file(const String &path, Memory_Block block)
 	return platform_file_write(file, block.data, block.size);
 }
 
-inline static bool
-_platform_linux_extension_matches(const String &file_name, const String &extension_filter)
-{
-	if (extension_filter.count == 0)
-		return true;
-
-	U64 extension_position = string_find_last_of(file_name, '.');
-	if (extension_position == U64(-1))
-		return false;
-
-	U64 extension_count = file_name.count - extension_position - 1;
-	if (extension_count != extension_filter.count)
-		return false;
-
-	for (U64 i = 0; i < extension_count; ++i)
-	{
-		if (file_name.data[extension_position + 1 + i] != extension_filter.data[i])
-			return false;
-	}
-
-	return true;
-}
-
-inline static String
-_platform_linux_path_join(const String &directory, const String &name, memory::Allocator *allocator)
-{
-	if (directory.count == 0 || name.count == 0)
-		return string_init(allocator);
-
-	String result = string_copy(directory, allocator);
-	string_replace(result, '\\', '/');
-	if (result[result.count - 1] != '/')
-		string_append(result, '/');
-	string_append(result, name);
-	string_replace(result, '\\', '/');
-	return result;
-}
-
-inline static String
-_platform_linux_path_parent(const String &path, memory::Allocator *allocator)
-{
-	String result = string_copy(path, allocator);
-	string_replace(result, '\\', '/');
-	U64 slash = string_find_last_of(result, '/');
-	if (slash == U64(-1))
-	{
-		string_clear(result);
-		string_append(result, '.');
-		return result;
-	}
-	string_resize(result, slash);
-	return result;
-}
-
 Array<String>
-platform_path_list_files(const String &directory, const String &extension_filter, memory::Allocator *allocator)
+platform_path_list_files(String_View directory, String_View extension_filter, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	Array<String> files = array_init<String>(allocator);
 
-	String directory_temp = string_copy(directory, memory::temp_allocator());
-	string_replace(directory_temp, "\\", "/");
-
-	if (!platform_path_is_directory(directory_temp))
-		return files;
+	String directory_temp = string_from(directory, memory::temp_allocator());
+	string_replace(directory_temp, '\\', '/');
 
 	DIR *dir = ::opendir(directory_temp.data);
 	if (!dir)
@@ -736,58 +809,36 @@ platform_path_list_files(const String &directory, const String &extension_filter
 		if (entry->d_type == DT_DIR)
 			continue;
 
-		String file_name = string_from(entry->d_name, memory::temp_allocator());
+		String_View file_name = view_from((const char *)entry->d_name);
 		if (!_platform_linux_extension_matches(file_name, extension_filter))
 			continue;
 
-		array_push(files, string_copy(file_name, allocator));
+		array_push(files, string_from(file_name, allocator));
 	}
 
 	return files;
 }
 
-inline static void
-_platform_linux_path_list_files_recursive(Array<String> &files, const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
-{
-	DIR *dir = ::opendir(directory.data);
-	if (!dir)
-		return;
-	DEFER(validate(::closedir(dir) == 0, "[PLATFORM][LINUX]: Failed to close recursive directory."););
-
-	struct dirent *entry = nullptr;
-	while ((entry = ::readdir(dir)) != nullptr)
-	{
-		const String file_name = string_from(entry->d_name, memory::temp_allocator());
-		if (file_name == "." || file_name == "..")
-			continue;
-
-		String child_path = _platform_linux_path_join(directory, file_name, memory::temp_allocator());
-		if (platform_path_is_directory(child_path))
-		{
-			bool excluded = false;
-			for (String_View name : excluded_directories)
-				excluded |= view_from(file_name) == name;
-			if (!excluded)
-				_platform_linux_path_list_files_recursive(files, child_path, extension_filter, excluded_directories, allocator);
-			continue;
-		}
-
-		if (_platform_linux_extension_matches(file_name, extension_filter))
-			array_push(files, string_copy(child_path, allocator));
-	}
-}
-
 Array<String>
-platform_path_list_files_recursive(const String &directory, const String &extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
+platform_path_list_files_recursive(String_View directory, String_View extension_filter, View<const String_View> excluded_directories, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(extension_filter, '\0') != U64_MAX)
+		return array_init<String>(allocator);
+
 	Array<String> files = array_init<String>(allocator);
-	_platform_linux_path_list_files_recursive(files, directory, extension_filter, excluded_directories, allocator);
+	_platform_linux_path_list_files_recursive(files, string_from(directory, memory::temp_allocator()), extension_filter, excluded_directories, allocator);
 	return files;
 }
 
 String
-platform_path_create_file(const String &directory, const String &name, Platform_File_Permission permission, memory::Allocator *allocator)
+platform_path_create_file(String_View directory, String_View name, Platform_File_Permission permission, memory::Allocator *allocator)
 {
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	String result = _platform_linux_path_join(directory, name, allocator);
 	if (result.count == 0)
 		return result;
@@ -807,8 +858,11 @@ platform_path_create_file(const String &directory, const String &name, Platform_
 }
 
 String
-platform_path_create_directory(const String &directory, const String &name, memory::Allocator *allocator)
+platform_path_create_directory(String_View directory, String_View name, memory::Allocator *allocator)
 {
+	if (string_find_first_of(directory, '\0') != U64_MAX || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
 	String result = _platform_linux_path_join(directory, name, allocator);
 	if (result.count == 0)
 		return result;
@@ -827,13 +881,10 @@ platform_path_delete_directory(String_View path, bool recursive)
 	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
 	DEFER(memory::temp_allocator_reset_to_mark(mark));
 
-	if (path.count == 0)
+	String directory = _platform_linux_path_string(path);
+	if (directory.count == 0)
 		return false;
-	for (char c : path)
-		if (c == '\0')
-			return false;
 
-	String directory = string_from(path.data, path.data + path.count, memory::temp_allocator());
 	while (directory.count > 1 && directory[directory.count - 1] == '/')
 		string_resize(directory, directory.count - 1);
 
@@ -891,14 +942,24 @@ platform_path_delete_directory(String_View path, bool recursive)
 }
 
 String
-platform_path_rename(const String &path, const String &name, memory::Allocator *allocator)
+platform_path_rename(String_View path, String_View name, memory::Allocator *allocator)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	if (path_string.data == nullptr || string_find_first_of(name, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	while (path.count > 1 && path[path.count - 1] == '/')
+		--path.count;
+
 	String directory = _platform_linux_path_parent(path, memory::temp_allocator());
-	String result = _platform_linux_path_join(directory, name, allocator);
+	String result = _platform_linux_path_join(view_from(directory), name, allocator);
 	if (result.count == 0)
 		return result;
 
-	if (::rename(path.data, result.data) != 0)
+	if (::rename(path_string.data, result.data) != 0)
 	{
 		string_deinit(result);
 		return string_init(allocator);
@@ -907,21 +968,58 @@ platform_path_rename(const String &path, const String &name, memory::Allocator *
 }
 
 String
-platform_path_move(const String &path, const String &directory, memory::Allocator *allocator)
+platform_path_move(String_View path, String_View directory, memory::Allocator *allocator)
 {
+	constexpr auto move_file = [](const char *source, String_View directory, const char *destination) -> bool {
+		struct stat info = {};
+		if (::stat(source, &info) != 0 || !S_ISREG(info.st_mode))
+			return false;
+
+		I32 source_file = ::open(source, O_RDONLY);
+		if (source_file == -1)
+			return false;
+		DEFER(::close(source_file));
+
+		//
+		// Copy beside the destination so a failed write leaves the old file intact.
+		//
+		String temporary = _platform_linux_path_join(directory, view_from(".core-move-XXXXXX"), memory::temp_allocator());
+		I32 temporary_file = ::mkstemp(temporary.data);
+		if (temporary_file == -1)
+			return false;
+
+		bool copied = _platform_linux_copy_file_data(source_file, temporary_file);
+		if (copied)
+			copied = ::fchmod(temporary_file, info.st_mode & (S_IRWXU | S_IRWXG | S_IRWXO)) == 0;
+
+		if (::close(temporary_file) != 0 || !copied || ::rename(temporary.data, destination) != 0)
+		{
+			::unlink(temporary.data);
+			return false;
+		}
+		return ::unlink(source) == 0;
+	};
+
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(if (allocator != memory::temp_allocator()) memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	if (path_string.data == nullptr || string_find_first_of(directory, '\0') != U64_MAX)
+		return string_init(allocator);
+
+	while (path.count > 1 && path[path.count - 1] == '/')
+		--path.count;
+
 	String name = platform_path_get_file_name(path, memory::temp_allocator());
-	String result = _platform_linux_path_join(directory, name, allocator);
+	String result = _platform_linux_path_join(directory, view_from(name), allocator);
 	if (result.count == 0)
 		return result;
 
-	if (::rename(path.data, result.data) == 0)
+	if (::rename(path_string.data, result.data) == 0)
+		return result;
+	if (errno == EXDEV && move_file(path_string.data, directory, result.data))
 		return result;
 
-	if (errno == EXDEV && platform_path_is_file(path) && platform_path_copy_file(path, result) && platform_path_delete_file(path))
-		return result;
-
-	if (platform_path_is_file(result))
-		platform_path_delete_file(result);
 	string_deinit(result);
 	return string_init(allocator);
 }
@@ -1988,17 +2086,24 @@ platform_set_current_directory()
 }
 
 U64
-platform_path_get_file_size(const String &path)
+platform_path_get_file_size(String_View path)
 {
 	struct stat file_stat = {};
-	if (::stat(path.data, &file_stat) == 0)
+	if (_platform_linux_path_stat(path, &file_stat))
 		return file_stat.st_size;
 	return 0;
 }
 
 Platform_File_Handle
-platform_file_open(const String &path, Platform_File_Mode mode)
+platform_file_open(String_View path, Platform_File_Mode mode)
 {
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	if (path_string.data == nullptr)
+		return PLATFORM_FILE_HANDLE_INVALID;
+
 	int flags = 0;
 	switch (mode)
 	{
@@ -2007,7 +2112,7 @@ platform_file_open(const String &path, Platform_File_Mode mode)
 		case PLATFORM_FILE_MODE_READ_WRITE: flags = O_RDWR   | O_CREAT;           break;
 		case PLATFORM_FILE_MODE_APPEND:     flags = O_WRONLY | O_CREAT | O_APPEND; break;
 	}
-	int fd = ::open(path.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+	int fd = ::open(path_string.data, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	return fd == -1 ? PLATFORM_FILE_HANDLE_INVALID : (Platform_File_Handle)((intptr_t)fd + 1);
 }
 
@@ -2210,13 +2315,21 @@ platform_stdout_write(const void *data, U64 size, Platform_IO_Cancellation *canc
 }
 
 bool
-platform_path_copy_file(const String &from, const String &to)
+platform_path_copy_file(String_View from, String_View to)
 {
-	I32 src_file = ::open(from.data, O_RDONLY);
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String from_string = _platform_linux_path_string(from);
+	String to_string = _platform_linux_path_string(to);
+	if (from_string.data == nullptr || to_string.data == nullptr)
+		return false;
+
+	I32 src_file = ::open(from_string.data, O_RDONLY);
 	if (src_file < 0)
 		return false;
 
-	I32 dst_file = ::open(to.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+	I32 dst_file = ::open(to_string.data, O_WRONLY | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
 	if (dst_file < 0)
 	{
 		::close(src_file);
@@ -2228,34 +2341,34 @@ platform_path_copy_file(const String &from, const String &to)
 		::close(dst_file);
 	});
 
-	char buffer[8192];
-	while (true)
-	{
-		I64 bytes_read = ::read(src_file, buffer, sizeof(buffer));
-		if (bytes_read == 0)
-			break;
-
-		if (bytes_read == -1)
-			return false;
-
-		I64 bytes_written = ::write(dst_file, buffer, bytes_read);
-		if (bytes_written != bytes_read)
-			return false;
-	}
-
-	return true;
+	return _platform_linux_copy_file_data(src_file, dst_file);
 }
 
 bool
-platform_path_replace_file(const String &source, const String &destination)
+platform_path_replace_file(String_View source, String_View destination)
 {
-	return ::rename(source.data, destination.data) == 0;
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String source_string = _platform_linux_path_string(source);
+	String destination_string = _platform_linux_path_string(destination);
+	if (source_string.data == nullptr || destination_string.data == nullptr)
+		return false;
+
+	return ::rename(source_string.data, destination_string.data) == 0;
 }
 
 bool
-platform_path_delete_file(const String &path)
+platform_path_delete_file(String_View path)
 {
-	return ::unlink(path.data) == 0;
+	memory::Arena_Allocator_Mark mark = memory::temp_allocator_mark();
+	DEFER(memory::temp_allocator_reset_to_mark(mark));
+
+	String path_string = _platform_linux_path_string(path);
+	if (path_string.data == nullptr)
+		return false;
+
+	return ::unlink(path_string.data) == 0;
 }
 
 inline static I32
